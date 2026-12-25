@@ -2,7 +2,7 @@ import os
 import re
 import asyncio
 import datetime
-from telethon.errors import FloodWaitError, FileReferenceExpiredError
+from telethon.errors import FloodWaitError, FileReferenceExpiredError, MediaCaptionTooLongError
 from state_store import store
 
 WORK_DIR = "/tmp/tg_strict_copier"
@@ -16,6 +16,22 @@ def parse_ref(raw):
     if re.fullmatch(r"-?\d+", val):
         return int(val)
     return val
+
+
+def get_display_title(msg):
+    raw = (getattr(msg, "raw_text", None) or getattr(msg, "message", None) or "").strip()
+    lines = [l.strip() for l in raw.splitlines() if l.strip()]
+    for l in lines:
+        if re.match(r"^title\s*:", l, re.IGNORECASE):
+            return re.sub(r"^title\s*:\s*", "", l, flags=re.IGNORECASE).strip()
+    for l in lines:
+        if not re.match(r"^index\s*:", l, re.IGNORECASE):
+            return l
+    if lines:
+        return lines[0]
+    if msg.file and msg.file.name:
+        return msg.file.name
+    return f"Msg #{msg.id}"
 
 
 class StrictCopierEngine:
@@ -55,7 +71,6 @@ class StrictCopierEngine:
 
         c = store.data["copier"]
         if config:
-            # Agar naya source/target diya hai aur reset bola hai to progress reset karein
             if config.get("reset_progress"):
                 start_id = max(1, int(config.get("start_msg_id", 1)))
                 c["last_completed_id"] = start_id - 1
@@ -127,17 +142,56 @@ class StrictCopierEngine:
         fq = store.data["copier"]["failed_queue"]
         store.data["copier"]["failed_queue"] = [x for x in fq if x["msg_id"] != msg_id]
 
+    async def _send_with_exact_caption(self, client, dst_entity, uploaded, msg, is_video):
+        raw_caption = msg.message or ""
+        entities = msg.entities or None
+        doc = getattr(msg, "document", None)
+
+        base_kwargs = {
+            "supports_streaming": is_video
+        }
+        if doc and getattr(doc, "attributes", None):
+            base_kwargs["attributes"] = doc.attributes
+
+        try:
+            # 100% Exact text + original bold/links/formatting entities
+            if entities:
+                await client.send_file(
+                    dst_entity,
+                    uploaded,
+                    caption=raw_caption,
+                    formatting_entities=entities,
+                    parse_mode=None,
+                    **base_kwargs
+                )
+            else:
+                await client.send_file(
+                    dst_entity,
+                    uploaded,
+                    caption=raw_caption,
+                    parse_mode=None,
+                    **base_kwargs
+                )
+        except MediaCaptionTooLongError:
+            # Agar caption 1024 char limit se bada ho to bina text khoye video + full caption bhejein
+            short_cap = raw_caption[:1000] + "..."
+            await client.send_file(dst_entity, uploaded, caption=short_cap, parse_mode=None, **base_kwargs)
+            await client.send_message(dst_entity, raw_caption, formatting_entities=entities, parse_mode=None)
+        except Exception as e:
+            # Agar kisi custom entity se issue aaye to clean markdown fallback
+            if entities and "ENTITY" in str(e).upper():
+                await client.send_file(dst_entity, uploaded, caption=msg.text or raw_caption, **base_kwargs)
+            else:
+                raise
+
     async def _copy_single_message(self, client, src_entity, dst_entity, msg):
-        title = ((msg.text or "").splitlines()[0] if msg.text else "") or (
-            msg.file.name if msg.file and msg.file.name else f"Msg #{msg.id}"
-        )
+        title = get_display_title(msg)
         temp_path = os.path.join(WORK_DIR, f"msg_{msg.id}.tmp")
 
         for attempt in range(1, 4):
             if self.stop_flag:
                 return False, "Paused by user"
 
-            # Agar purani adhoori file bachi ho to saaf karein
             if os.path.exists(temp_path):
                 try:
                     os.remove(temp_path)
@@ -151,7 +205,7 @@ class StrictCopierEngine:
                     "percent": 0.0,
                     "title": title[:60]
                 }
-                self.log(f"[Msg {msg.id}] Download shuru (Try {attempt}/3): {title[:40]}")
+                self.log(f"[Msg {msg.id}] Download shuru (Try {attempt}/3): {title[:45]}")
 
                 def dl_cb(curr, total):
                     if total:
@@ -166,7 +220,7 @@ class StrictCopierEngine:
 
                 self.current_task["phase"] = "uploading"
                 self.current_task["percent"] = 0.0
-                self.log(f"[Msg {msg.id}] Target channel mein upload ho raha hai...")
+                self.log(f"[Msg {msg.id}] Target channel mein full caption ke saath upload ho raha hai...")
 
                 def ul_cb(curr, total):
                     if total:
@@ -176,18 +230,10 @@ class StrictCopierEngine:
 
                 mime = (msg.file.mime_type or "") if msg.file else ""
                 is_video = bool(msg.video) or mime.startswith("video/")
-                doc = getattr(msg, "document", None)
 
-                send_kwargs = {
-                    "caption": msg.text or "",
-                    "supports_streaming": is_video
-                }
-                if doc and getattr(doc, "attributes", None):
-                    send_kwargs["attributes"] = doc.attributes
-
-                await client.send_file(dst_entity, uploaded, **send_kwargs)
+                await self._send_with_exact_caption(client, dst_entity, uploaded, msg, is_video)
                 self.current_task["percent"] = 100.0
-                self.log(f"[Msg {msg.id}] SUCCESS! Copy complete.")
+                self.log(f"[Msg {msg.id}] SUCCESS! Video + Full Text copy complete.")
                 return True, ""
 
             except FloodWaitError as e:
@@ -211,12 +257,11 @@ class StrictCopierEngine:
                     return False, err_msg
 
             finally:
-                for p in [temp_path]:
-                    if p and os.path.exists(p):
-                        try:
-                            os.remove(p)
-                        except Exception:
-                            pass
+                if os.path.exists(temp_path):
+                    try:
+                        os.remove(temp_path)
+                    except Exception:
+                        pass
 
         return False, "Max retries fail ho gaye"
 
@@ -302,7 +347,6 @@ class StrictCopierEngine:
                 await asyncio.sleep(c.get("delay_sec", 3))
             else:
                 if self.stop_flag:
-                    # Beech mein pause hua to last_completed_id update NAHI hoga, agle baar yahi se chalega
                     c["status"] = "paused"
                     await store.save(client)
                     return
