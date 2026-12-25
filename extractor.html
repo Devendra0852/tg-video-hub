@@ -1,0 +1,112 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Channel Catalog Extractor</title>
+  <style>
+    * { box-sizing: border-box; font-family: system-ui, -apple-system, sans-serif; }
+    body { margin: 0; background: #0f172a; color: #f8fafc; min-height: 100vh; display: flex; align-items: center; justify-content: center; padding: 20px; }
+    .card { width: 100%; max-width: 520px; background: #1e293b; border: 1px solid #334155; border-radius: 14px; padding: 28px; box-shadow: 0 12px 30px rgba(0,0,0,0.4); }
+    h1 { margin: 0 0 8px; font-size: 22px; color: #38bdf8; }
+    p.sub { margin: 0 0 22px; color: #94a3b8; font-size: 14px; }
+    label { display: block; margin-bottom: 6px; font-size: 13px; color: #cbd5e1; font-weight: 600; }
+    input { width: 100%; padding: 12px 14px; margin-bottom: 16px; border-radius: 8px; border: 1px solid #475569; background: #0f172a; color: #fff; font-size: 15px; outline: none; }
+    input:focus { border-color: #38bdf8; }
+    button { width: 100%; padding: 13px; border: none; border-radius: 8px; background: #0284c7; color: #fff; font-size: 15px; font-weight: 700; cursor: pointer; transition: 0.2s; }
+    button:hover { background: #0369a1; }
+    button:disabled { background: #475569; cursor: not-allowed; }
+    .status { margin-top: 16px; padding: 12px; border-radius: 8px; font-size: 14px; display: none; }
+    .status.info { display: block; background: #1e3a8a; color: #bfdbfe; }
+    .status.ok { display: block; background: #064e3b; color: #a7f3d0; }
+    .status.err { display: block; background: #7f1d1d; color: #fecaca; }
+    .nav-link { display: inline-block; margin-top: 18px; color: #38bdf8; text-decoration: none; font-size: 14px; }
+    .nav-link:hover { text-decoration: underline; }
+    .dl-btn { margin-top: 10px; background: #10b981; display: none; }
+    .dl-btn:hover { background: #059669; }
+  </style>
+</head>
+<body>
+  <div class="card">
+    <h1>Telegram Catalog Extractor</h1>
+    <p class="sub">Kisi bhi channel ke sabhi videos ka Title, Order, Duration aur ID 15 second mein nikal kar <b>catalog.json</b> banayein.</p>
+
+    <label for="pass">Admin Password</label>
+    <input type="password" id="pass" placeholder="Apna ADMIN_PASS daalein" />
+
+    <label for="channel">Channel Username, Link ya ID</label>
+    <input type="text" id="channel" placeholder="Jaise: mychannel ya https://t.me/mychannel ya -100..." />
+
+    <button id="extractBtn" onclick="startExtract()">Extract &amp; Download catalog.json</button>
+    <button id="manualDlBtn" class="dl-btn" onclick="downloadLastJson()">Dobara Download Karein (catalog.json)</button>
+
+    <div id="status" class="status"></div>
+    <a class="nav-link" href="/">→ Video Player Website par jayein</a>
+  </div>
+
+  <script>
+    let lastData = null;
+    let lastFilename = "catalog.json";
+
+    function showStatus(msg, type) {
+      const box = document.getElementById("status");
+      box.className = "status " + type;
+      box.textContent = msg;
+    }
+
+    function downloadLastJson() {
+      if (!lastData) return;
+      const blob = new Blob([JSON.stringify(lastData, null, 2)], { type: "application/json" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = lastFilename;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+    }
+
+    async function startExtract() {
+      const password = document.getElementById("pass").value.trim();
+      const channel = document.getElementById("channel").value.trim();
+      const btn = document.getElementById("extractBtn");
+      const dlBtn = document.getElementById("manualDlBtn");
+
+      if (!password || !channel) {
+        showStatus("Password aur Channel dono bharna zaroori hai.", "err");
+        return;
+      }
+
+      btn.disabled = true;
+      dlBtn.style.display = "none";
+      showStatus("Channel scan ho raha hai... 1,200 videos ke liye 10-20 second rukein...", "info");
+
+      try {
+        const res = await fetch("/api/extract", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ password, channel })
+        });
+        const data = await res.json();
+
+        if (!res.ok) {
+          throw new Error(data.detail || "Extraction fail ho gaya.");
+        }
+
+        lastData = data;
+        const safeName = (data.channel_title || "channel").replace(/[^a-z0-9]/gi, "_").toLowerCase();
+        lastFilename = `${safeName}_catalog.json`;
+
+        downloadLastJson();
+        dlBtn.style.display = "block";
+        showStatus(`Done! "${data.channel_title}" ke ${data.total_videos} videos nikal kar file download ho gayi.`, "ok");
+      } catch (err) {
+        showStatus("Error: " + err.message, "err");
+      } finally {
+        btn.disabled = false;
+      }
+    }
+  </script>
+</body>
+</html>
