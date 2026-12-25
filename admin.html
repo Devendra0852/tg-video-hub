@@ -1,0 +1,506 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Admin Panel - TG Video Hub</title>
+  <style>
+    * { box-sizing: border-box; font-family: system-ui, -apple-system, sans-serif; }
+    body { margin: 0; background: #0b1120; color: #f8fafc; }
+    .login-wrap { min-height: 100vh; display: flex; align-items: center; justify-content: center; padding: 20px; }
+    .card { background: #1e293b; border: 1px solid #334155; border-radius: 12px; padding: 20px; margin-bottom: 16px; }
+    .login-card { width: 100%; max-width: 400px; }
+    h1, h2, h3 { margin: 0 0 12px; }
+    h2 { font-size: 18px; color: #38bdf8; }
+    label { display: block; font-size: 13px; color: #cbd5e1; margin: 10px 0 5px; font-weight: 600; }
+    input[type="text"], input[type="password"], input[type="number"] {
+      width: 100%; padding: 10px 12px; border-radius: 8px; border: 1px solid #475569;
+      background: #0f172a; color: #fff; font-size: 14px; outline: none;
+    }
+    input:focus { border-color: #38bdf8; }
+    button {
+      padding: 10px 15px; border: none; border-radius: 8px; font-size: 14px;
+      font-weight: 600; cursor: pointer; background: #0284c7; color: #fff; margin-right: 6px; margin-top: 8px;
+    }
+    button:hover { background: #0369a1; }
+    button.green { background: #10b981; }
+    button.green:hover { background: #059669; }
+    button.red { background: #dc2626; }
+    button.red:hover { background: #b91c1c; }
+    button.gray { background: #475569; }
+    button:disabled { opacity: 0.5; cursor: not-allowed; }
+    .topbar { background: #1e293b; border-bottom: 1px solid #334155; padding: 12px 18px; display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 10px; }
+    .tabs { display: flex; flex-wrap: wrap; gap: 8px; padding: 14px 18px 0; max-width: 1100px; margin: 0 auto; }
+    .tab-btn { background: #1e293b; border: 1px solid #334155; color: #cbd5e1; margin: 0; }
+    .tab-btn.active { background: #0284c7; border-color: #38bdf8; color: #fff; }
+    .main { max-width: 1100px; margin: 0 auto; padding: 16px 18px; }
+    .tab-panel { display: none; }
+    .tab-panel.active { display: block; }
+    .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 12px; margin-bottom: 16px; }
+    .stat { background: #0f172a; border: 1px solid #334155; border-radius: 10px; padding: 14px; }
+    .stat .k { font-size: 12px; color: #94a3b8; }
+    .stat .v { font-size: 20px; font-weight: 700; color: #38bdf8; margin-top: 4px; word-break: break-word; }
+    .row { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; }
+    .check-row { display: flex; align-items: center; gap: 8px; margin-top: 12px; font-size: 14px; }
+    .progress-bg { width: 100%; height: 14px; background: #0f172a; border-radius: 8px; overflow: hidden; margin-top: 8px; border: 1px solid #334155; }
+    .progress-fill { height: 100%; background: #10b981; width: 0%; transition: width 0.3s; }
+    .logs { background: #020617; border: 1px solid #334155; border-radius: 8px; padding: 12px; height: 220px; overflow-y: auto; font-family: monospace; font-size: 12px; color: #a7f3d0; white-space: pre-wrap; }
+    .fail-item { background: #450a0a; border: 1px solid #991b1b; padding: 10px; border-radius: 8px; margin-top: 8px; font-size: 13px; }
+    .ch-item { display: flex; justify-content: space-between; align-items: center; padding: 10px; border-bottom: 1px solid #334155; gap: 10px; }
+    .badge { display: inline-block; padding: 3px 9px; border-radius: 20px; font-size: 12px; font-weight: 700; background: #334155; }
+    .badge.running { background: #065f46; color: #6ee7b7; }
+    .badge.paused_on_error { background: #991b1b; color: #fecaca; }
+    .msg-box { margin-top: 10px; padding: 10px; border-radius: 8px; font-size: 13px; display: none; background: #1e3a8a; color: #bfdbfe; }
+    a.link { color: #38bdf8; text-decoration: none; font-size: 14px; }
+  </style>
+</head>
+<body>
+
+<div id="loginView" class="login-wrap">
+  <div class="card login-card">
+    <h2>Admin Panel Login</h2>
+    <label>Admin Password (ADMIN_PASS)</label>
+    <input type="password" id="loginPass" placeholder="Password daalein" onkeydown="if(event.key==='Enter') doLogin()" />
+    <button style="width:100%" onclick="doLogin()">Login</button>
+    <div id="loginErr" class="msg-box" style="background:#7f1d1d;color:#fecaca"></div>
+  </div>
+</div>
+
+<div id="appView" style="display:none">
+  <div class="topbar">
+    <div style="font-weight:700;color:#38bdf8;font-size:18px">TG Video Hub — Admin Panel</div>
+    <div>
+      <a class="link" href="/" style="margin-right:14px">Open Player Site</a>
+      <button class="gray" style="margin:0;padding:6px 12px" onclick="logout()">Logout</button>
+    </div>
+  </div>
+
+  <div class="tabs">
+    <button class="tab-btn active" onclick="openTab('dashboard', this)">Dashboard &amp; Auto-Ping</button>
+    <button class="tab-btn" onclick="openTab('copier', this)">Strict Copier</button>
+    <button class="tab-btn" onclick="openTab('extractor', this)">Catalog Extractor</button>
+    <button class="tab-btn" onclick="openTab('channels', this)">My Channels</button>
+    <button class="tab-btn" onclick="openTab('settings', this)">Settings &amp; Plugins</button>
+  </div>
+
+  <div class="main">
+    <!-- TAB 1: DASHBOARD -->
+    <div id="tab-dashboard" class="tab-panel active">
+      <div class="grid">
+        <div class="stat"><div class="k">Server Uptime</div><div class="v" id="stUptime">0m</div></div>
+        <div class="stat"><div class="k">RAM Usage</div><div class="v" id="stRam">0 MB</div></div>
+        <div class="stat"><div class="k">Auto-Ping Count</div><div class="v" id="stPingCount">0</div></div>
+        <div class="stat"><div class="k">Copier Status</div><div class="v" id="stCopier">idle</div></div>
+      </div>
+
+      <div class="card">
+        <h2>14-Minute Auto-Ping Monitor</h2>
+        <div style="font-size:14px;color:#cbd5e1;line-height:1.7">
+          <div><b>Target URL:</b> <span id="pUrl">-</span></div>
+          <div><b>Last Ping:</b> <span id="pTime">-</span></div>
+          <div><b>Status:</b> <span id="pStatus">-</span></div>
+        </div>
+        <button class="green" onclick="pingNow()">Test Ping Now</button>
+      </div>
+
+      <div class="card">
+        <h2>Live Server &amp; Copier Logs</h2>
+        <div id="liveLogs" class="logs">Waiting for logs...</div>
+      </div>
+    </div>
+
+    <!-- TAB 2: STRICT COPIER -->
+    <div id="tab-copier" class="tab-panel">
+      <div class="card">
+        <h2>Strict Order + Fail-First Video Copier <span id="copierBadge" class="badge">idle</span></h2>
+        <p style="font-size:13px;color:#94a3b8;margin-top:0">
+          Agar koi video beech mein ruke ya fail ho, to aage nahi badhega — pehle failed video order mein poora hoga, fir agla shuru hoga.
+        </p>
+
+        <div class="row">
+          <div>
+            <label>Source Channel (Username ya -100 ID)</label>
+            <input type="text" id="cpSource" placeholder="public_channel ya -100..." />
+          </div>
+          <div>
+            <label>Target Private Channel (-100 ID)</label>
+            <input type="text" id="cpTarget" placeholder="-100..." />
+          </div>
+        </div>
+
+        <div class="row">
+          <div>
+            <label>Start Message ID</label>
+            <input type="number" id="cpStart" value="1" />
+          </div>
+          <div>
+            <label>End Message ID (0 = Last tak sab)</label>
+            <input type="number" id="cpEnd" value="0" />
+          </div>
+          <div>
+            <label>Gap Delay (Seconds)</label>
+            <input type="number" id="cpDelay" value="3" />
+          </div>
+        </div>
+
+        <div class="check-row">
+          <input type="checkbox" id="cpStrict" checked />
+          <label for="cpStrict" style="margin:0">Strict Order Mode (Fail hone par aage na badhe, pehle failed poora kare)</label>
+        </div>
+        <div class="check-row">
+          <input type="checkbox" id="cpDocs" />
+          <label for="cpDocs" style="margin:0">Videos ke saath PDF/Photos bhi copy karein</label>
+        </div>
+
+        <div style="margin-top:12px">
+          <button class="green" onclick="startCopier(false)">Start / Retry Failed &amp; Resume</button>
+          <button class="gray" onclick="pauseCopier()">Pause</button>
+          <button class="red" onclick="resetCopier()">Reset Progress</button>
+        </div>
+        <div id="cpMsg" class="msg-box"></div>
+      </div>
+
+      <div class="card">
+        <h2>Live Progress</h2>
+        <div style="font-size:14px;color:#cbd5e1">
+          <b>Last Completed Msg ID:</b> <span id="cpLastId">0</span> &nbsp;|&nbsp;
+          <b>Total Copied:</b> <span id="cpCopied">0</span>
+        </div>
+        <div style="margin-top:8px;font-size:14px">
+          <b>Current:</b> <span id="cpCurrent">Idle</span>
+        </div>
+        <div class="progress-bg"><div id="cpBar" class="progress-fill"></div></div>
+        <div id="cpErrBox" style="color:#fca5a5;font-size:13px;margin-top:8px"></div>
+      </div>
+
+      <div class="card">
+        <h2>Failed Videos Queue (Priority Order)</h2>
+        <div id="failQueueBox" style="font-size:13px;color:#94a3b8">Koi failed video nahi hai.</div>
+      </div>
+    </div>
+
+    <!-- TAB 3: EXTRACTOR -->
+    <div id="tab-extractor" class="tab-panel">
+      <div class="card">
+        <h2>15-Second Channel Catalog Extractor</h2>
+        <label>Channel Username, Link ya -100 ID</label>
+        <input type="text" id="extChannel" placeholder="mychannel ya https://t.me/mychannel ya -100..." />
+        <button class="green" id="extBtn" onclick="runExtract()">Extract &amp; Download catalog.json</button>
+        <div id="extStatus" class="msg-box"></div>
+      </div>
+    </div>
+
+    <!-- TAB 4: MY CHANNELS -->
+    <div id="tab-channels" class="tab-panel">
+      <div class="card">
+        <h2>Joined Telegram Channels / Groups</h2>
+        <button onclick="loadChannels()">Refresh Channel List</button>
+        <div id="chList" style="margin-top:12px;color:#94a3b8">Button dabakar channels load karein.</div>
+      </div>
+    </div>
+
+    <!-- TAB 5: SETTINGS & FUTURE PLUGINS -->
+    <div id="tab-settings" class="tab-panel">
+      <div class="card">
+        <h2>Site &amp; Auto-Ping Settings (Telegram Saved Messages mein Permanent Save)</h2>
+        <label>Website Title</label>
+        <input type="text" id="setSiteName" />
+
+        <label>Render Website URL (Auto-Ping ke liye — e.g. https://aapki-site.onrender.com)</label>
+        <input type="text" id="setAppUrl" placeholder="https://aapki-site.onrender.com" />
+
+        <label>Auto-Ping Interval (Minutes — Render ke liye 14 best hai)</label>
+        <input type="number" id="setPingMin" value="14" />
+
+        <div class="check-row">
+          <input type="checkbox" id="setAutoPing" checked />
+          <label for="setAutoPing" style="margin:0">Auto-Ping Enabled</label>
+        </div>
+        <div class="check-row">
+          <input type="checkbox" id="setAutoResume" checked />
+          <label for="setAutoResume" style="margin:0">Server Restart hone par Copier wahi se Auto-Resume ho</label>
+        </div>
+        <div class="check-row">
+          <input type="checkbox" id="setMaint" />
+          <label for="setMaint" style="margin:0">Maintenance Mode (Player site temporary band rakhein)</label>
+        </div>
+
+        <button class="green" onclick="saveSettings()">Save Settings</button>
+        <div id="setMsg" class="msg-box"></div>
+      </div>
+
+      <div class="card">
+        <h2>Future Plugins (custom_features.py se auto-loaded)</h2>
+        <div id="pluginsBox" style="color:#94a3b8;font-size:14px">Loading plugins...</div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script>
+  let adminPass = sessionStorage.getItem("tg_admin_pass") || "";
+  let pollTimer = null;
+  let formHydrated = false;
+
+  async function api(url, method = "GET", body = null) {
+    const opts = { method, headers: { "X-Admin-Pass": adminPass } };
+    if (body !== null) {
+      opts.headers["Content-Type"] = "application/json";
+      opts.body = JSON.stringify(body);
+    }
+    const res = await fetch(url, opts);
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.detail || "Request failed");
+    return data;
+  }
+
+  async function doLogin() {
+    const p = document.getElementById("loginPass").value.trim();
+    if (!p) return;
+    adminPass = p;
+    try {
+      await api("/api/admin/verify", "POST");
+      sessionStorage.setItem("tg_admin_pass", adminPass);
+      showApp();
+    } catch (e) {
+      const box = document.getElementById("loginErr");
+      box.style.display = "block";
+      box.textContent = e.message;
+    }
+  }
+
+  function logout() {
+    sessionStorage.removeItem("tg_admin_pass");
+    location.reload();
+  }
+
+  function openTab(name, btn) {
+    document.querySelectorAll(".tab-panel").forEach(el => el.classList.remove("active"));
+    document.querySelectorAll(".tab-btn").forEach(el => el.classList.remove("active"));
+    document.getElementById("tab-" + name).classList.add("active");
+    if (btn) btn.classList.add("active");
+    if (name === "settings") loadPlugins();
+  }
+
+  function showApp() {
+    document.getElementById("loginView").style.display = "none";
+    document.getElementById("appView").style.display = "block";
+    if (location.hash === "#extractor") {
+      const extBtn = document.querySelectorAll(".tab-btn")[2];
+      openTab("extractor", extBtn);
+    }
+    refreshStatus();
+    if (!pollTimer) pollTimer = setInterval(refreshStatus, 3000);
+  }
+
+  async function refreshStatus() {
+    try {
+      const d = await api("/api/admin/status");
+      const mins = Math.floor(d.uptime_sec / 60);
+      document.getElementById("stUptime").textContent = `${mins} min`;
+      document.getElementById("stRam").textContent = `${d.ram_mb} MB`;
+      document.getElementById("stPingCount").textContent = d.ping.ping_count;
+      document.getElementById("stCopier").textContent = d.copier.status;
+
+      document.getElementById("pUrl").textContent = d.ping.target_url || "Set URL in Settings";
+      document.getElementById("pTime").textContent = d.ping.last_ping_time;
+      document.getElementById("pStatus").textContent = d.ping.last_status;
+
+      const logEl = document.getElementById("liveLogs");
+      logEl.textContent = d.logs.length ? d.logs.join("\n") : "Abhi koi log nahi hai.";
+
+      // Copier Live UI
+      const badge = document.getElementById("copierBadge");
+      badge.textContent = d.copier.status;
+      badge.className = "badge " + d.copier.status;
+      document.getElementById("cpLastId").textContent = d.copier.last_completed_id;
+      document.getElementById("cpCopied").textContent = d.copier.copied_count;
+      document.getElementById("cpCurrent").textContent = d.current_task.msg_id
+        ? `Msg #${d.current_task.msg_id} — ${d.current_task.phase} (${d.current_task.percent}%) — ${d.current_task.title}`
+        : d.current_task.phase;
+      document.getElementById("cpBar").style.width = `${d.current_task.percent || 0}%`;
+      document.getElementById("cpErrBox").textContent = d.copier.last_error || "";
+
+      const fqBox = document.getElementById("failQueueBox");
+      const fq = d.copier.failed_queue || [];
+      if (!fq.length) {
+        fqBox.textContent = "Koi failed video nahi hai.";
+      } else {
+        fqBox.innerHTML = "";
+        fq.forEach(item => {
+          const div = document.createElement("div");
+          div.className = "fail-item";
+          div.textContent = `Msg ID #${item.msg_id} (Tries: ${item.attempts}) — Error: ${item.error}`;
+          fqBox.appendChild(div);
+        });
+      }
+
+      // First load par inputs bhar dein
+      if (!formHydrated) {
+        formHydrated = true;
+        document.getElementById("cpSource").value = d.copier.source_channel || "";
+        document.getElementById("cpTarget").value = d.copier.target_channel || "";
+        document.getElementById("cpStart").value = d.copier.start_msg_id || 1;
+        document.getElementById("cpEnd").value = d.copier.end_msg_id || 0;
+        document.getElementById("cpDelay").value = d.copier.delay_sec || 3;
+        document.getElementById("cpStrict").checked = d.copier.strict_order !== false;
+        document.getElementById("cpDocs").checked = !!d.copier.include_docs;
+
+        document.getElementById("setSiteName").value = d.settings.site_name || "";
+        document.getElementById("setAppUrl").value = d.settings.app_url || location.origin;
+        document.getElementById("setPingMin").value = d.settings.ping_interval_minutes || 14;
+        document.getElementById("setAutoPing").checked = d.settings.auto_ping_enabled !== false;
+        document.getElementById("setAutoResume").checked = d.settings.auto_resume_on_boot !== false;
+        document.getElementById("setMaint").checked = !!d.settings.maintenance_mode;
+      }
+    } catch (e) {}
+  }
+
+  async function pingNow() {
+    await api("/api/admin/ping-now", "POST");
+    refreshStatus();
+  }
+
+  function showBox(id, msg) {
+    const el = document.getElementById(id);
+    el.style.display = "block";
+    el.textContent = msg;
+  }
+
+  async function startCopier(resetProgress) {
+    try {
+      const res = await api("/api/admin/copier/start", "POST", {
+        source_channel: document.getElementById("cpSource").value.trim(),
+        target_channel: document.getElementById("cpTarget").value.trim(),
+        start_msg_id: Number(document.getElementById("cpStart").value) || 1,
+        end_msg_id: Number(document.getElementById("cpEnd").value) || 0,
+        delay_sec: Number(document.getElementById("cpDelay").value) || 3,
+        strict_order: document.getElementById("cpStrict").checked,
+        include_docs: document.getElementById("cpDocs").checked,
+        reset_progress: resetProgress
+      });
+      showBox("cpMsg", res.message);
+      refreshStatus();
+    } catch (e) {
+      showBox("cpMsg", "Error: " + e.message);
+    }
+  }
+
+  async function pauseCopier() {
+    const res = await api("/api/admin/copier/pause", "POST");
+    showBox("cpMsg", res.message);
+    refreshStatus();
+  }
+
+  async function resetCopier() {
+    if (!confirm("Kya aap sach mein Copier ki progress reset karna chahte hain?")) return;
+    const res = await api("/api/admin/copier/reset", "POST");
+    showBox("cpMsg", res.message);
+    refreshStatus();
+  }
+
+  async function runExtract() {
+    const ch = document.getElementById("extChannel").value.trim();
+    if (!ch) return showBox("extStatus", "Channel username ya ID daalein.");
+    const btn = document.getElementById("extBtn");
+    btn.disabled = true;
+    showBox("extStatus", "Channel scan ho raha hai... 10-20 second rukein...");
+    try {
+      const data = await api("/api/extract", "POST", { channel: ch });
+      const blob = new Blob([JSON.stringify(data, null, 2)], { type: "application/json" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `${(data.channel_title || "channel").replace(/[^a-z0-9]/gi, "_").toLowerCase()}_catalog.json`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+      showBox("extStatus", `Done! "${data.channel_title}" ke ${data.total_videos} videos download ho gaye.`);
+    } catch (e) {
+      showBox("extStatus", "Error: " + e.message);
+    } finally {
+      btn.disabled = false;
+    }
+  }
+
+  async function loadChannels() {
+    const box = document.getElementById("chList");
+    box.textContent = "Channels load ho rahe hain...";
+    try {
+      const d = await api("/api/admin/channels");
+      box.innerHTML = "";
+      d.channels.forEach(c => {
+        const row = document.createElement("div");
+        row.className = "ch-item";
+        const left = document.createElement("div");
+        left.innerHTML = `<b></b><div style="font-size:12px;color:#94a3b8"></div>`;
+        left.querySelector("b").textContent = c.name;
+        left.querySelector("div").textContent = `ID: ${c.id}` + (c.username ? `  •  @${c.username}` : "");
+        const btn = document.createElement("button");
+        btn.textContent = "Copy ID";
+        btn.style.margin = "0";
+        btn.onclick = () => {
+          navigator.clipboard.writeText(String(c.id));
+          btn.textContent = "Copied!";
+          setTimeout(() => btn.textContent = "Copy ID", 1200);
+        };
+        row.appendChild(left);
+        row.appendChild(btn);
+        box.appendChild(row);
+      });
+    } catch (e) {
+      box.textContent = "Error: " + e.message;
+    }
+  }
+
+  async function saveSettings() {
+    try {
+      await api("/api/admin/settings", "POST", {
+        site_name: document.getElementById("setSiteName").value.trim() || "TG Video Hub",
+        app_url: document.getElementById("setAppUrl").value.trim(),
+        ping_interval_minutes: Number(document.getElementById("setPingMin").value) || 14,
+        auto_ping_enabled: document.getElementById("setAutoPing").checked,
+        auto_resume_on_boot: document.getElementById("setAutoResume").checked,
+        maintenance_mode: document.getElementById("setMaint").checked
+      });
+      showBox("setMsg", "Settings permanently save ho gayi (Telegram Saved Messages mein synced)!");
+    } catch (e) {
+      showBox("setMsg", "Error: " + e.message);
+    }
+  }
+
+  async function loadPlugins() {
+    const box = document.getElementById("pluginsBox");
+    try {
+      const d = await api("/api/custom/list");
+      box.innerHTML = "";
+      d.plugins.forEach(p => {
+        const div = document.createElement("div");
+        div.className = "ch-item";
+        const info = document.createElement("div");
+        info.innerHTML = `<b></b><div style="font-size:12px;color:#94a3b8"></div>`;
+        info.querySelector("b").textContent = p.name;
+        info.querySelector("div").textContent = p.description;
+        const btn = document.createElement("button");
+        btn.textContent = "Run";
+        btn.style.margin = "0";
+        btn.onclick = async () => {
+          const r = await api(p.endpoint, p.method);
+          alert(r.message || JSON.stringify(r));
+        };
+        div.appendChild(info);
+        div.appendChild(btn);
+        box.appendChild(div);
+      });
+    } catch (e) {
+      box.textContent = "Plugins load nahi hue.";
+    }
+  }
+
+  if (adminPass) {
+    api("/api/admin/verify", "POST").then(showApp).catch(() => {});
+  }
+</script>
+</body>
+</html>
