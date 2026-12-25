@@ -27,6 +27,7 @@ client = TelegramClient(StringSession(TG_SESSION), API_ID, API_HASH)
 START_TIME = time.time()
 MSG_CACHE = {}
 CACHE_TTL = 1800
+IST_OFFSET = datetime.timedelta(hours=5, minutes=30)
 
 PING_STATS = {
     "last_ping_time": "Not pinged yet",
@@ -50,16 +51,15 @@ async def do_self_ping():
         async with httpx.AsyncClient(timeout=15.0) as hc:
             res = await hc.get(health_url)
             PING_STATS["ping_count"] += 1
-            PING_STATS["last_ping_time"] = datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+            PING_STATS["last_ping_time"] = (datetime.datetime.utcnow() + IST_OFFSET).strftime("%Y-%m-%d %I:%M:%S %p")
             PING_STATS["last_status"] = f"OK ({res.status_code})"
     except Exception as e:
-        PING_STATS["last_ping_time"] = datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+        PING_STATS["last_ping_time"] = (datetime.datetime.utcnow() + IST_OFFSET).strftime("%Y-%m-%d %I:%M:%S %p")
         PING_STATS["last_status"] = f"Error: {str(e)[:60]}"
     return PING_STATS
 
 
 async def auto_ping_loop():
-    # Server start hone ke 20 second baad pehla ping test
     await asyncio.sleep(20)
     while True:
         settings = store.data["settings"]
@@ -79,7 +79,6 @@ async def lifespan(app: FastAPI):
     await store.load(client)
     ping_bg_task = asyncio.create_task(auto_ping_loop())
 
-    # Agar restart se pehle copier running tha aur auto-resume ON hai to wahi se chalu ho
     if store.data["settings"].get("auto_resume_on_boot", True):
         if store.data["copier"].get("status") == "running":
             copier.log("Server restart detect hua! Last video se auto-resume kar rahe hain...")
@@ -118,6 +117,21 @@ def format_duration(seconds):
     h, rem = divmod(sec, 3600)
     m, s = divmod(rem, 60)
     return f"{h}:{m:02d}:{s:02d}" if h else f"{m:02d}:{s:02d}"
+
+
+def extract_clean_title(raw_text: str, file_name: str, order: int):
+    lines = [l.strip() for l in (raw_text or "").splitlines() if l.strip()]
+    for l in lines:
+        if re.match(r"^title\s*:", l, re.IGNORECASE):
+            cleaned = re.sub(r"^title\s*:\s*", "", l, flags=re.IGNORECASE).strip()
+            if cleaned:
+                return cleaned
+    for l in lines:
+        if not re.match(r"^index\s*:", l, re.IGNORECASE):
+            return l
+    if lines:
+        return lines[0]
+    return file_name or f"Video #{order}"
 
 
 async def resolve_entity(channel_ref):
@@ -265,21 +279,28 @@ async def extract_catalog(request: Request, x_admin_pass: str = Header(default="
             continue
 
         order += 1
-        full_caption = (msg.text or "").strip()
-        first_line = full_caption.splitlines()[0].strip() if full_caption else ""
+        md_caption = (msg.text or "").strip()
+        raw_caption = (msg.raw_text or "").strip()
         file_name = (msg.file.name or "") if msg.file else ""
 
-        title = first_line or file_name or f"Video #{order}"
+        title = extract_clean_title(raw_caption, file_name, order)
         size_mb = round((msg.file.size or 0) / (1024 * 1024), 1) if msg.file else 0
         duration = format_duration(msg.file.duration if msg.file else 0)
+
+        date_str = ""
+        if msg.date:
+            ist_dt = msg.date.replace(tzinfo=None) + IST_OFFSET
+            date_str = ist_dt.strftime("%d %b, %I:%M %p")
 
         videos.append({
             "order": order,
             "msg_id": msg.id,
             "title": title,
-            "caption": full_caption,
+            "caption": md_caption,
+            "raw_caption": raw_caption,
             "duration": duration,
-            "size_mb": size_mb
+            "size_mb": size_mb,
+            "date": date_str
         })
 
     return {
