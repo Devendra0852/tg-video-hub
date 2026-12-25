@@ -1,0 +1,209 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Catalog Video Player</title>
+  <style>
+    * { box-sizing: border-box; font-family: system-ui, -apple-system, sans-serif; }
+    body { margin: 0; background: #0b1120; color: #f8fafc; }
+    header { background: #1e293b; border-bottom: 1px solid #334155; padding: 14px 18px; display: flex; flex-wrap: wrap; gap: 12px; align-items: center; justify-content: space-between; position: sticky; top: 0; z-index: 10; }
+    .brand { font-size: 18px; font-weight: 700; color: #38bdf8; }
+    .controls { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; }
+    .upload-label { background: #0284c7; color: #fff; padding: 9px 14px; border-radius: 8px; font-size: 14px; font-weight: 600; cursor: pointer; }
+    .upload-label:hover { background: #0369a1; }
+    .ext-link { color: #94a3b8; text-decoration: none; font-size: 13px; border: 1px solid #475569; padding: 8px 12px; border-radius: 8px; }
+    .ext-link:hover { color: #fff; border-color: #38bdf8; }
+    .container { max-width: 1100px; margin: 0 auto; padding: 18px; }
+    .player-box { background: #111827; border: 1px solid #334155; border-radius: 12px; overflow: hidden; margin-bottom: 18px; display: none; }
+    video { width: 100%; max-height: 520px; background: #000; display: block; }
+    .now-playing { padding: 14px 16px; display: flex; flex-wrap: wrap; gap: 10px; align-items: center; justify-content: space-between; border-top: 1px solid #1f2937; }
+    .np-title { font-size: 16px; font-weight: 700; color: #f8fafc; }
+    .np-caption { padding: 0 16px 14px; font-size: 13px; color: #94a3b8; white-space: pre-wrap; }
+    .nav-btns button { background: #334155; color: #fff; border: none; padding: 8px 14px; border-radius: 6px; cursor: pointer; font-weight: 600; margin-left: 6px; }
+    .nav-btns button:hover { background: #475569; }
+    .search-bar { width: 100%; padding: 13px 16px; border-radius: 10px; border: 1px solid #475569; background: #1e293b; color: #fff; font-size: 15px; outline: none; margin-bottom: 14px; }
+    .search-bar:focus { border-color: #38bdf8; }
+    .meta-bar { display: flex; justify-content: space-between; align-items: center; font-size: 13px; color: #94a3b8; margin-bottom: 12px; }
+    .list { display: flex; flex-direction: column; gap: 8px; }
+    .item { background: #1e293b; border: 1px solid #334155; border-radius: 10px; padding: 12px 14px; display: flex; align-items: center; gap: 14px; cursor: pointer; transition: 0.15s; }
+    .item:hover { border-color: #38bdf8; background: #263449; }
+    .item.active { border-color: #10b981; background: #064e3b; }
+    .num { min-width: 42px; height: 32px; border-radius: 6px; background: #0f172a; color: #38bdf8; font-weight: 700; font-size: 13px; display: flex; align-items: center; justify-content: center; }
+    .info { flex: 1; min-width: 0; }
+    .title { font-size: 15px; font-weight: 600; color: #f8fafc; word-break: break-word; }
+    .sub { font-size: 12px; color: #94a3b8; margin-top: 4px; }
+    .empty { text-align: center; padding: 60px 20px; color: #94a3b8; border: 2px dashed #334155; border-radius: 14px; }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="brand" id="channelTitle">Catalog Video Player</div>
+    <div class="controls">
+      <label class="upload-label">
+        Upload catalog.json
+        <input type="file" id="fileInput" accept=".json" style="display:none" />
+      </label>
+      <a class="ext-link" href="/extractor">Extractor Site</a>
+    </div>
+  </header>
+
+  <div class="container">
+    <div class="player-box" id="playerBox">
+      <video id="videoPlayer" controls preload="metadata" playsinline></video>
+      <div class="now-playing">
+        <div class="np-title" id="npTitle">Select a video</div>
+        <div class="nav-btns">
+          <button onclick="playRelative(-1)">← Prev</button>
+          <button onclick="playRelative(1)">Next →</button>
+        </div>
+      </div>
+      <div class="np-caption" id="npCaption"></div>
+    </div>
+
+    <input type="text" id="searchInput" class="search-bar" placeholder="Video title, topic ya number search karein (jaise: Class 12, Lecture 5)..." oninput="renderList()" style="display:none" />
+    <div class="meta-bar" id="metaBar" style="display:none">
+      <span id="countInfo"></span>
+      <span id="clearBtn" style="cursor:pointer;color:#f87171" onclick="clearCatalog()">File Hatayein</span>
+    </div>
+
+    <div id="videoList" class="list">
+      <div class="empty">
+        <h3>Koi catalog.json upload nahi ki gayi hai</h3>
+        <p>Upar <b>Upload catalog.json</b> button par click karke apni file select karein.<br/>Ek baar upload karne par saare videos title aur search ke saath yahan khul jayenge.</p>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    let catalog = null;
+    let filteredVideos = [];
+    let currentMsgId = null;
+
+    // Page khulte hi purani uploaded file yaad rakhega
+    window.addEventListener("DOMContentLoaded", () => {
+      const saved = localStorage.getItem("saved_tg_catalog");
+      if (saved) {
+        try {
+          loadCatalog(JSON.parse(saved));
+        } catch (e) {}
+      }
+    });
+
+    document.getElementById("fileInput").addEventListener("change", (e) => {
+      const file = e.target.files[0];
+      if (!file) return;
+      const reader = new FileReader();
+      reader.onload = (ev) => {
+        try {
+          const data = JSON.parse(ev.target.result);
+          if (!data.videos || !Array.isArray(data.videos)) {
+            alert("Ye valid catalog.json file nahi hai.");
+            return;
+          }
+          localStorage.setItem("saved_tg_catalog", JSON.stringify(data));
+          loadCatalog(data);
+        } catch (err) {
+          alert("File padhne mein error aaya: " + err.message);
+        }
+      };
+      reader.readAsText(file);
+    });
+
+    function loadCatalog(data) {
+      catalog = data;
+      document.getElementById("channelTitle").textContent = data.channel_title || "Catalog Video Player";
+      document.getElementById("searchInput").style.display = "block";
+      document.getElementById("metaBar").style.display = "flex";
+      renderList();
+    }
+
+    function clearCatalog() {
+      localStorage.removeItem("saved_tg_catalog");
+      location.reload();
+    }
+
+    function renderList() {
+      if (!catalog) return;
+      const q = document.getElementById("searchInput").value.trim().toLowerCase();
+      filteredVideos = catalog.videos.filter(v => {
+        if (!q) return true;
+        return (
+          (v.title || "").toLowerCase().includes(q) ||
+          (v.caption || "").toLowerCase().includes(q) ||
+          String(v.order).includes(q)
+        );
+      });
+
+      document.getElementById("countInfo").textContent =
+        `Showing ${filteredVideos.length} of ${catalog.videos.length} videos`;
+
+      const listEl = document.getElementById("videoList");
+      listEl.innerHTML = "";
+
+      if (filteredVideos.length === 0) {
+        listEl.innerHTML = `<div class="empty">Koi video match nahi hua.</div>`;
+        return;
+      }
+
+      const frag = document.createDocumentFragment();
+      filteredVideos.forEach(v => {
+        const div = document.createElement("div");
+        div.className = "item" + (v.msg_id === currentMsgId ? " active" : "");
+        div.onclick = () => playVideo(v);
+
+        const num = document.createElement("div");
+        num.className = "num";
+        num.textContent = "#" + v.order;
+
+        const info = document.createElement("div");
+        info.className = "info";
+
+        const title = document.createElement("div");
+        title.className = "title";
+        title.textContent = v.title;
+
+        const sub = document.createElement("div");
+        sub.className = "sub";
+        sub.textContent = `Duration: ${v.duration}  •  Size: ${v.size_mb} MB  •  Msg ID: ${v.msg_id}`;
+
+        info.appendChild(title);
+        info.appendChild(sub);
+        div.appendChild(num);
+        div.appendChild(info);
+        frag.appendChild(div);
+      });
+      listEl.appendChild(frag);
+    }
+
+    function playVideo(v) {
+      currentMsgId = v.msg_id;
+      const playerBox = document.getElementById("playerBox");
+      const video = document.getElementById("videoPlayer");
+      playerBox.style.display = "block";
+
+      const unameParam = catalog.channel_username
+        ? `?username=${encodeURIComponent(catalog.channel_username)}`
+        : "";
+      video.src = `/api/stream/${catalog.channel_id}/${v.msg_id}${unameParam}`;
+      video.play().catch(() => {});
+
+      document.getElementById("npTitle").textContent = `#${v.order} — ${v.title}`;
+      document.getElementById("npCaption").textContent =
+        v.caption && v.caption !== v.title ? v.caption : "";
+
+      renderList();
+      window.scrollTo({ top: 0, behavior: "smooth" });
+    }
+
+    function playRelative(step) {
+      if (!filteredVideos.length || currentMsgId === null) return;
+      const idx = filteredVideos.findIndex(v => v.msg_id === currentMsgId);
+      const nextIdx = idx + step;
+      if (nextIdx >= 0 && nextIdx < filteredVideos.length) {
+        playVideo(filteredVideos[nextIdx]);
+      }
+    }
+  </script>
+</body>
+</html>
