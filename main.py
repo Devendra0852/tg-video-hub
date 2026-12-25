@@ -1,13 +1,21 @@
 import os
 import re
 import time
+import asyncio
+import datetime
+import httpx
+import psutil
 from contextlib import asynccontextmanager
-from fastapi import FastAPI, HTTPException, Request, Query
-from fastapi.responses import HTMLResponse, StreamingResponse
+from fastapi import FastAPI, HTTPException, Request, Query, Header, Depends
+from fastapi.responses import HTMLResponse, StreamingResponse, RedirectResponse
 from telethon import TelegramClient
 from telethon.sessions import StringSession
 from telethon.utils import get_peer_id
 from telethon.errors import FileReferenceExpiredError
+
+from state_store import store
+from copier_engine import copier
+from custom_features import router as custom_router
 
 API_ID = int(os.environ["API_ID"])
 API_HASH = os.environ["API_HASH"]
@@ -16,21 +24,82 @@ ADMIN_PASS = os.environ.get("ADMIN_PASS", "admin123")
 
 client = TelegramClient(StringSession(TG_SESSION), API_ID, API_HASH)
 
-# Video seek karte waqt Telegram par baar-baar call na jaye iske liye simple cache
+START_TIME = time.time()
 MSG_CACHE = {}
-CACHE_TTL = 1800  # 30 minute
+CACHE_TTL = 1800
+
+PING_STATS = {
+    "last_ping_time": "Not pinged yet",
+    "last_status": "Waiting",
+    "ping_count": 0,
+    "target_url": ""
+}
+ping_bg_task = None
+
+
+async def do_self_ping():
+    settings = store.data["settings"]
+    app_url = (settings.get("app_url") or os.environ.get("RENDER_EXTERNAL_URL", "")).strip()
+    if not app_url:
+        PING_STATS["last_status"] = "App URL set nahi hai (Admin Settings mein daalein)"
+        return PING_STATS
+
+    health_url = f"{app_url.rstrip('/')}/health"
+    PING_STATS["target_url"] = health_url
+    try:
+        async with httpx.AsyncClient(timeout=15.0) as hc:
+            res = await hc.get(health_url)
+            PING_STATS["ping_count"] += 1
+            PING_STATS["last_ping_time"] = datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+            PING_STATS["last_status"] = f"OK ({res.status_code})"
+    except Exception as e:
+        PING_STATS["last_ping_time"] = datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+        PING_STATS["last_status"] = f"Error: {str(e)[:60]}"
+    return PING_STATS
+
+
+async def auto_ping_loop():
+    # Server start hone ke 20 second baad pehla ping test
+    await asyncio.sleep(20)
+    while True:
+        settings = store.data["settings"]
+        interval_min = max(1, int(settings.get("ping_interval_minutes", 14)))
+        if settings.get("auto_ping_enabled", True):
+            await do_self_ping()
+        await asyncio.sleep(interval_min * 60)
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    global ping_bg_task
     await client.connect()
     if not await client.is_user_authorized():
         raise RuntimeError("TG_SESSION valid nahi hai! Dobara generate karein.")
+
+    await store.load(client)
+    ping_bg_task = asyncio.create_task(auto_ping_loop())
+
+    # Agar restart se pehle copier running tha aur auto-resume ON hai to wahi se chalu ho
+    if store.data["settings"].get("auto_resume_on_boot", True):
+        if store.data["copier"].get("status") == "running":
+            copier.log("Server restart detect hua! Last video se auto-resume kar rahe hain...")
+            await copier.start(client)
+
     yield
+
+    if ping_bg_task:
+        ping_bg_task.cancel()
     await client.disconnect()
 
 
 app = FastAPI(lifespan=lifespan)
+app.include_router(custom_router)
+
+
+def require_admin(x_admin_pass: str = Header(default="")):
+    if x_admin_pass != ADMIN_PASS:
+        raise HTTPException(status_code=403, detail="Galat Admin Password!")
+    return True
 
 
 def parse_channel_input(raw: str):
@@ -55,35 +124,124 @@ async def resolve_entity(channel_ref):
     try:
         return await client.get_entity(channel_ref)
     except Exception:
-        # Agar numeric ID cache mein nahi hai to ek baar dialogs refresh karein
         await client.get_dialogs()
         return await client.get_entity(channel_ref)
 
 
-# === WEBSITE 2: PLAYER & SEARCH PAGE ===
+# === HEALTH ENDPOINT (AUTO-PING KE LIYE) ===
+@app.get("/health")
+async def health_check():
+    return {
+        "status": "awake",
+        "uptime_sec": int(time.time() - START_TIME),
+        "copier_status": store.data["copier"]["status"]
+    }
+
+
+# === PAGES ===
 @app.get("/", response_class=HTMLResponse)
 async def player_page():
     with open("player.html", "r", encoding="utf-8") as f:
         return f.read()
 
 
-# === WEBSITE 1: EXTRACTOR PAGE ===
-@app.get("/extractor", response_class=HTMLResponse)
-async def extractor_page():
-    with open("extractor.html", "r", encoding="utf-8") as f:
+@app.get("/admin", response_class=HTMLResponse)
+async def admin_page():
+    with open("admin.html", "r", encoding="utf-8") as f:
         return f.read()
 
 
-# === API 1: 10-15 SECOND CATALOG EXTRACTOR ===
-@app.post("/api/extract")
-async def extract_catalog(request: Request):
+@app.get("/extractor")
+async def extractor_redirect():
+    return RedirectResponse(url="/admin#extractor")
+
+
+# === PUBLIC CONFIG FOR PLAYER ===
+@app.get("/api/public/config")
+async def public_config():
+    s = store.data["settings"]
+    return {
+        "site_name": s.get("site_name", "TG Video Hub"),
+        "maintenance_mode": s.get("maintenance_mode", False)
+    }
+
+
+# === ADMIN APIS ===
+@app.post("/api/admin/verify")
+async def admin_verify(_: bool = Depends(require_admin)):
+    return {"ok": True}
+
+
+@app.get("/api/admin/status")
+async def admin_status(_: bool = Depends(require_admin)):
+    proc = psutil.Process(os.getpid())
+    ram_mb = round(proc.memory_info().rss / (1024 * 1024), 1)
+    return {
+        "uptime_sec": int(time.time() - START_TIME),
+        "ram_mb": ram_mb,
+        "ping": PING_STATS,
+        "settings": store.data["settings"],
+        "copier": store.data["copier"],
+        "copier_running": copier.is_running(),
+        "current_task": copier.current_task,
+        "logs": copier.logs[-35:]
+    }
+
+
+@app.post("/api/admin/ping-now")
+async def admin_ping_now(_: bool = Depends(require_admin)):
+    return await do_self_ping()
+
+
+@app.post("/api/admin/settings")
+async def admin_update_settings(request: Request, _: bool = Depends(require_admin)):
     body = await request.json()
-    password = body.get("password", "")
+    s = store.data["settings"]
+    for key in ["site_name", "app_url", "auto_ping_enabled", "ping_interval_minutes", "maintenance_mode", "auto_resume_on_boot"]:
+        if key in body:
+            s[key] = body[key]
+    await store.save(client)
+    return {"ok": True, "settings": s}
+
+
+@app.get("/api/admin/channels")
+async def admin_list_channels(_: bool = Depends(require_admin)):
+    items = []
+    async for d in client.iter_dialogs(limit=150):
+        if d.is_channel or d.is_group:
+            items.append({
+                "id": d.id,
+                "name": d.name,
+                "username": getattr(d.entity, "username", None) or ""
+            })
+    return {"channels": items}
+
+
+@app.post("/api/admin/copier/start")
+async def admin_copier_start(request: Request, _: bool = Depends(require_admin)):
+    body = await request.json()
+    return await copier.start(client, body)
+
+
+@app.post("/api/admin/copier/pause")
+async def admin_copier_pause(_: bool = Depends(require_admin)):
+    return await copier.pause(client)
+
+
+@app.post("/api/admin/copier/reset")
+async def admin_copier_reset(_: bool = Depends(require_admin)):
+    return await copier.reset(client)
+
+
+# === CATALOG EXTRACTOR API ===
+@app.post("/api/extract")
+async def extract_catalog(request: Request, x_admin_pass: str = Header(default="")):
+    body = await request.json()
+    password = x_admin_pass or body.get("password", "")
     channel_input = body.get("channel", "")
 
     if password != ADMIN_PASS:
         raise HTTPException(status_code=403, detail="Galat Password!")
-
     if not channel_input.strip():
         raise HTTPException(status_code=400, detail="Channel username ya ID daalein.")
 
@@ -100,7 +258,6 @@ async def extract_catalog(request: Request):
     videos = []
     order = 0
 
-    # reverse=True se upar se niche (1st post se last post) exact order mein aayega
     async for msg in client.iter_messages(entity, reverse=True):
         mime = (msg.file.mime_type or "") if msg.file else ""
         is_video = bool(msg.video) or mime.startswith("video/")
@@ -134,6 +291,7 @@ async def extract_catalog(request: Request):
     }
 
 
+# === DIRECT VIDEO STREAMER ===
 async def get_cached_message(channel_id: int, msg_id: int, username: str = "", force_refresh: bool = False):
     key = (channel_id, msg_id)
     now = time.time()
@@ -142,7 +300,6 @@ async def get_cached_message(channel_id: int, msg_id: int, username: str = "", f
         if now - ts < CACHE_TTL:
             return cached_msg
 
-    # Public channel ho to username se turant mil jayega, warna numeric ID se
     ref = username if username else channel_id
     entity = await resolve_entity(ref)
     msg = await client.get_messages(entity, ids=msg_id)
@@ -153,7 +310,6 @@ async def get_cached_message(channel_id: int, msg_id: int, username: str = "", f
     return msg
 
 
-# === API 2: DIRECT TELEGRAM VIDEO STREAMER (SEEK SUPPORT KE SAATH) ===
 @app.get("/api/stream/{channel_id}/{msg_id}")
 async def stream_video(
     channel_id: int,
@@ -161,6 +317,9 @@ async def stream_video(
     request: Request,
     username: str = Query(default="")
 ):
+    if store.data["settings"].get("maintenance_mode", False):
+        raise HTTPException(status_code=503, detail="Site maintenance mein hai.")
+
     msg = await get_cached_message(channel_id, msg_id, username)
     file_size = msg.file.size
     mime_type = msg.file.mime_type or "video/mp4"
@@ -184,7 +343,6 @@ async def stream_video(
 
     async def video_generator():
         nonlocal msg
-        # Telegram MTProto ko 4096 bytes aligned offset chahiye hota hai
         aligned_offset = (start // 4096) * 4096
         skip_bytes = start - aligned_offset
         remaining = content_length
