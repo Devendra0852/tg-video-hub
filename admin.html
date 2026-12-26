@@ -25,6 +25,8 @@
     button:hover { background: #0369a1; }
     button.green { background: #10b981; }
     button.green:hover { background: #059669; }
+    button.purple { background: #7c3aed; }
+    button.purple:hover { background: #6d28d9; }
     button.red { background: #dc2626; }
     button.red:hover { background: #b91c1c; }
     button.gray { background: #475569; }
@@ -43,6 +45,7 @@
     .row { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; }
     .check-row { display: flex; align-items: center; gap: 8px; margin-top: 10px; font-size: 14px; }
     .sub-box { background: #0f172a; border: 1px solid #334155; border-radius: 10px; padding: 14px; margin-top: 12px; }
+    .curl-box { background: #171230; border: 1px solid #5b21b6; border-radius: 10px; padding: 14px; margin-top: 12px; }
     .progress-bg { width: 100%; height: 14px; background: #0f172a; border-radius: 8px; overflow: hidden; margin-top: 8px; border: 1px solid #334155; }
     .progress-fill { height: 100%; background: #10b981; width: 0%; transition: width 0.3s; }
     .logs { background: #020617; border: 1px solid #334155; border-radius: 8px; padding: 12px; height: 220px; overflow-y: auto; font-family: monospace; font-size: 12px; color: #a7f3d0; white-space: pre-wrap; }
@@ -239,18 +242,30 @@
       </div>
     </div>
 
-    <!-- TAB 6: WEB-TO-TELEGRAM DEEP EXTRACTOR -->
+    <!-- TAB 6: PRO WEB-TO-TELEGRAM DEEP EXTRACTOR -->
     <div id="tab-web" class="tab-panel">
       <div class="card">
-        <h2>Web-to-Telegram Deep Extractor (Login + Lock Bypass) <span id="webBadge" class="badge">idle</span></h2>
+        <h2>Web-to-Telegram Pro Extractor (x-access-token + cURL + Crawler) <span id="webBadge" class="badge">idle</span></h2>
         <p style="font-size:13px;color:#94a3b8;margin-top:0">
-          Login wali sites aur client-side lock popups ke liye Auto-Login, LocalStorage Token, JSON Lock Patcher aur Auto-Click Network Sniffer.
+          Direct <code>x-access-token</code>, 1-Click cURL Auto-Fill, Subfolder Crawler, Auto-Login aur Client-Side Lock Bypass.
         </p>
 
-        <div class="row">
+        <!-- PRO SHORTCUT: 1-CLICK CURL AUTO-FILL -->
+        <div class="curl-box">
+          <div style="font-size:13px;font-weight:700;color:#c4b5fd;margin-bottom:4px">
+            ⚡ Pro Shortcut: 1-Click cURL Auto-Importer (LocalStorage ki zaroorat khatam)
+          </div>
+          <div style="font-size:12px;color:#cbd5e1;margin-bottom:8px">
+            DevTools (F12) → Network → Fetch/XHR mein kisi bhi course/content API par Right-Click → <b>Copy → Copy as cURL (bash)</b> karein aur yahan paste kar dein. Ye khud API URL, <code>x-access-token</code>, Cookie aur saare extra headers bhar dega.
+          </div>
+          <textarea id="webCurlInput" rows="2" placeholder="curl 'https://api.classplusapp.com/v2/course/content/get?courseId=...' -H 'x-access-token: eyJ...'"></textarea>
+          <button class="purple" onclick="parseCurlFill()">Auto-Fill Form from cURL</button>
+        </div>
+
+        <div class="row" style="margin-top:10px">
           <div>
             <label>Course / Video Page URL (Jahan videos pade hain)</label>
-            <input type="text" id="webUrl" placeholder="https://example.com/course/123" />
+            <input type="text" id="webUrl" placeholder="https://web.classplusapp.com/store/course/..." />
           </div>
           <div>
             <label>Target Telegram Channel (-100 ID)</label>
@@ -258,13 +273,51 @@
           </div>
         </div>
 
-        <label>Optional: Extra Backend API / JSON URL</label>
-        <input type="text" id="webApiUrl" placeholder="https://api.example.com/v1/courses/123 (Khali chhod sakte hain)" />
+        <label>Extra Backend API / JSON URL (Course Content API — cURL se auto-fill ho jata hai)</label>
+        <input type="text" id="webApiUrl" placeholder="https://api.classplusapp.com/v2/course/content/get?courseId=..." />
 
-        <!-- LOGIN SECTION -->
+        <!-- DIRECT TOKEN & HEADERS BOX -->
         <div class="sub-box">
           <div style="font-size:13px;font-weight:700;color:#38bdf8;margin-bottom:6px">
-            Option A: Auto-Login (Agar site mein Email/Phone + Password se login hota ho)
+            Direct Auth Tokens &amp; Custom Headers (Classplus / LMS / Protected Sites)
+          </div>
+          <div class="row">
+            <div>
+              <label>x-access-token Header (Direct Token Box)</label>
+              <input type="text" id="webXToken" placeholder="eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9..." />
+            </div>
+            <div>
+              <label>Authorization Header</label>
+              <input type="text" id="webAuth" placeholder="Bearer eyJ..." />
+            </div>
+          </div>
+          <div class="row">
+            <div>
+              <label>Browser Cookie</label>
+              <input type="text" id="webCookie" placeholder="session_id=abc; token=xyz" />
+            </div>
+            <div>
+              <label>Custom Extra Headers (JSON — e.g. api-version, region, org-id)</label>
+              <input type="text" id="webCustomHeaders" placeholder='{"api-version":"43","region":"IN"}' />
+            </div>
+          </div>
+
+          <div style="font-size:13px;font-weight:700;color:#38bdf8;margin:14px 0 6px">
+            Optional: Browser Storage Injection (Agar cURL/Token na ho)
+          </div>
+          <div class="row">
+            <div>
+              <label>LocalStorage JSON</label>
+              <textarea id="webLocalStorage" rows="2" placeholder='{"token":"eyJ..."}'></textarea>
+            </div>
+            <div>
+              <label>SessionStorage JSON (Console: <code>copy(JSON.stringify(sessionStorage))</code>)</label>
+              <textarea id="webSessionStorage" rows="2" placeholder='{"accessToken":"eyJ..."}'></textarea>
+            </div>
+          </div>
+
+          <div style="font-size:13px;font-weight:700;color:#38bdf8;margin:14px 0 6px">
+            Optional: Auto-Login (Sirf Email/Phone + Password wali sites ke liye)
           </div>
           <div class="row">
             <div>
@@ -280,22 +333,6 @@
               <input type="password" id="webLoginPass" placeholder="password" />
             </div>
           </div>
-
-          <div style="font-size:13px;font-weight:700;color:#38bdf8;margin:14px 0 6px">
-            Option B: Existing Session (Agar OTP/Google Login hai to browser se copy karein)
-          </div>
-          <div class="row">
-            <div>
-              <label>Browser Cookie</label>
-              <input type="text" id="webCookie" placeholder="session_id=abc; token=xyz" />
-            </div>
-            <div>
-              <label>Authorization Header</label>
-              <input type="text" id="webAuth" placeholder="Bearer eyJ..." />
-            </div>
-          </div>
-          <label>LocalStorage JSON (React/Firebase sites ke liye — DevTools Console mein <code>JSON.stringify(localStorage)</code> chala kar paste karein)</label>
-          <textarea id="webLocalStorage" rows="2" placeholder='{"token":"eyJ...","user":"..."}'></textarea>
         </div>
 
         <div class="row" style="margin-top:8px">
@@ -305,15 +342,19 @@
           </div>
           <div>
             <div class="check-row" style="margin-top:28px">
-              <input type="checkbox" id="webJsSniff" checked />
-              <label for="webJsSniff" style="margin:0">React / JS Bundle + API Auto-Sniffer</label>
+              <input type="checkbox" id="webCrawlFolders" checked />
+              <label for="webCrawlFolders" style="margin:0">Auto-Crawl Nested Subfolders (Course folders ke andar ke sabhi videos nikale)</label>
             </div>
           </div>
         </div>
 
         <div class="check-row">
+          <input type="checkbox" id="webJsSniff" checked />
+          <label for="webJsSniff" style="margin:0">React / JS Bundle + API Auto-Sniffer</label>
+        </div>
+        <div class="check-row">
           <input type="checkbox" id="webHeadless" checked />
-          <label for="webHeadless" style="margin:0">Headless Browser Mode (Login + Lock Bypass + Network Sniffer ke liye ON rakhein)</label>
+          <label for="webHeadless" style="margin:0">Headless Browser Mode (Playwright Chromium Network Sniffer + Token Injection)</label>
         </div>
         <div class="check-row">
           <input type="checkbox" id="webBypassLock" checked />
@@ -321,7 +362,7 @@
         </div>
         <div class="check-row">
           <input type="checkbox" id="webAutoClick" checked />
-          <label for="webAutoClick" style="margin:0">Auto-Click Lessons/Videos (Hidden stream URLs trigger karne ke liye)</label>
+          <label for="webAutoClick" style="margin:0">Auto-Click Lessons/Folders (Hidden stream URLs trigger karne ke liye)</label>
         </div>
         <div class="check-row">
           <input type="checkbox" id="webStrict" checked />
@@ -329,7 +370,7 @@
         </div>
 
         <div style="margin-top:14px">
-          <button id="webScanBtn" onclick="scanWebPage()">1. Deep Scan Page (Login &amp; Catch Videos)</button>
+          <button id="webScanBtn" onclick="scanWebPage()">1. Deep Scan Page (Token + Crawler + Sniffer)</button>
           <button class="green" id="webStartBtn" onclick="startWebUpload(false)" disabled>2. Upload Selected to Telegram</button>
           <button class="green" onclick="startWebUpload(true)">Retry Failed / Resume</button>
           <button class="gray" onclick="pauseWebUpload()">Pause</button>
@@ -339,13 +380,14 @@
 
       <div class="card" id="webApisCard" style="display:none">
         <h2>Sniffed Backend APIs (Diagnostic)</h2>
-        <div id="webApisList" class="logs" style="height:110px"></div>
+        <div id="webApisList" class="logs" style="height:120px"></div>
       </div>
 
       <div class="card" id="webFoundCard" style="display:none">
         <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px">
           <h2 style="margin:0">Caught Videos (<span id="webFoundCount">0</span>)</h2>
           <div>
+            <button class="purple" style="margin:0;padding:6px 10px;font-size:12px" onclick="exportWebJson()">Export JSON</button>
             <button class="gray" style="margin:0;padding:6px 10px;font-size:12px" onclick="toggleAllWeb(true)">Select All</button>
             <button class="gray" style="margin:0;padding:6px 10px;font-size:12px" onclick="toggleAllWeb(false)">Unselect All</button>
           </div>
@@ -527,22 +569,55 @@
     } catch (e) {}
   }
 
+  async function parseCurlFill() {
+    const raw = document.getElementById("webCurlInput").value.trim();
+    if (!raw) return showBox("webMsg", "Pehle Copy as cURL wala text paste karein.");
+    try {
+      const res = await api("/api/custom/web/parse-curl", "POST", { curl: raw });
+      if (res.api_url) {
+        document.getElementById("webApiUrl").value = res.api_url;
+        if (!document.getElementById("webUrl").value.trim()) {
+          document.getElementById("webUrl").value = res.api_url;
+        }
+      }
+      if (res.x_access_token) document.getElementById("webXToken").value = res.x_access_token;
+      if (res.auth_header) document.getElementById("webAuth").value = res.auth_header;
+      if (res.cookie_str) document.getElementById("webCookie").value = res.cookie_str;
+      if (res.custom_headers_json) document.getElementById("webCustomHeaders").value = JSON.stringify(res.custom_headers);
+
+      const filled = [];
+      if (res.api_url) filled.push("API URL");
+      if (res.x_access_token) filled.push("x-access-token");
+      if (res.auth_header) filled.push("Authorization");
+      if (res.cookie_str) filled.push("Cookie");
+      if (res.custom_headers_json) filled.push(`Extra Headers (${Object.keys(res.custom_headers || {}).length})`);
+
+      showBox("webMsg", `Auto-Fill Done! Pakda gaya: ${filled.join(", ") || "Kuch nahi mila"}. Ab '1. Deep Scan Page' dabayein!`);
+    } catch (e) {
+      showBox("webMsg", "cURL Error: " + e.message);
+    }
+  }
+
   async function scanWebPage() {
-    const url = document.getElementById("webUrl").value.trim();
-    if (!url) return showBox("webMsg", "Pehle Course / Video Page URL daalein.");
+    const url = document.getElementById("webUrl").value.trim() || document.getElementById("webApiUrl").value.trim();
+    if (!url) return showBox("webMsg", "Course Page URL ya Extra API URL daalein.");
     const btn = document.getElementById("webScanBtn");
     btn.disabled = true;
-    showBox("webMsg", "Scan + Login + Lock Bypass chal raha hai... 15-45 second rukein...");
+    showBox("webMsg", "Deep Scan + Token Injection + Subfolder Crawler chal raha hai... 15-45 sec rukein...");
     try {
       const data = await api("/api/custom/web/scan", "POST", {
         url,
         extra_api_url: document.getElementById("webApiUrl").value.trim(),
+        x_access_token: document.getElementById("webXToken").value.trim(),
+        custom_headers_json: document.getElementById("webCustomHeaders").value.trim(),
         login_url: document.getElementById("webLoginUrl").value.trim(),
         login_email: document.getElementById("webLoginEmail").value.trim(),
         login_password: document.getElementById("webLoginPass").value.trim(),
         cookie_str: document.getElementById("webCookie").value.trim(),
         auth_header: document.getElementById("webAuth").value.trim(),
         local_storage_json: document.getElementById("webLocalStorage").value.trim(),
+        session_storage_json: document.getElementById("webSessionStorage").value.trim(),
+        crawl_folders: document.getElementById("webCrawlFolders").checked,
         js_sniff: document.getElementById("webJsSniff").checked,
         use_browser: document.getElementById("webHeadless").checked,
         bypass_client_lock: document.getElementById("webBypassLock").checked,
@@ -551,7 +626,6 @@
       scannedWebVideos = data.videos || [];
       const m = data.scan_meta || {};
 
-      // Sniffed APIs dikhayein
       const apiCard = document.getElementById("webApisCard");
       const apiList = document.getElementById("webApisList");
       if (m.sniffed_apis && m.sniffed_apis.length) {
@@ -562,9 +636,10 @@
       }
 
       const summary = [
-        `JS: ${m.js_bundles_scanned || 0}`,
+        `Token: ${m.token_active ? "ON" : "OFF"}`,
         `APIs: ${(m.apis_probed || 0) + (m.browser_api_hits || 0)}`,
-        m.lock_flags_patched ? `Lock Flags Unlocked: ${m.lock_flags_patched}` : "",
+        m.folders_crawled ? `Subfolders: ${m.folders_crawled}` : "",
+        m.lock_flags_patched ? `Locks Patched: ${m.lock_flags_patched}` : "",
         m.login_note || "",
         m.browser_note || ""
       ].filter(Boolean).join(" | ");
@@ -576,7 +651,7 @@
       if (!scannedWebVideos.length) {
         document.getElementById("webFoundCard").style.display = "none";
         document.getElementById("webStartBtn").disabled = true;
-        showBox("webMsg", `0 videos mile (${summary}). Agar lock server-side hai to Sniffed APIs box check karein.`);
+        showBox("webMsg", `0 videos mile (${summary}). Sniffed Backend APIs box mein status code (200/401/403) check karein.`);
         return;
       }
 
@@ -605,6 +680,19 @@
     }
   }
 
+  function exportWebJson() {
+    if (!scannedWebVideos.length) return;
+    const blob = new Blob([JSON.stringify({ total: scannedWebVideos.length, videos: scannedWebVideos }, null, 2)], { type: "application/json" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = "web_extracted_videos.json";
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+  }
+
   function toggleAllWeb(checked) {
     document.querySelectorAll(".web-chk").forEach(el => el.checked = checked);
   }
@@ -620,8 +708,10 @@
       }
       const res = await api("/api/custom/web/start", "POST", {
         resume_only: resumeOnly,
-        page_url: document.getElementById("webUrl").value.trim(),
+        page_url: document.getElementById("webUrl").value.trim() || document.getElementById("webApiUrl").value.trim(),
         target_channel: document.getElementById("webTarget").value.trim(),
+        x_access_token: document.getElementById("webXToken").value.trim(),
+        custom_headers_json: document.getElementById("webCustomHeaders").value.trim(),
         cookie_str: document.getElementById("webCookie").value.trim(),
         auth_header: document.getElementById("webAuth").value.trim(),
         delay_sec: Number(document.getElementById("webDelay").value) || 3,
