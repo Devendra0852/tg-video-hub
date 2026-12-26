@@ -48,7 +48,7 @@
     .curl-box { background: #171230; border: 1px solid #5b21b6; border-radius: 10px; padding: 14px; margin-top: 12px; }
     .progress-bg { width: 100%; height: 14px; background: #0f172a; border-radius: 8px; overflow: hidden; margin-top: 8px; border: 1px solid #334155; }
     .progress-fill { height: 100%; background: #10b981; width: 0%; transition: width 0.3s; }
-    .logs { background: #020617; border: 1px solid #334155; border-radius: 8px; padding: 12px; height: 220px; overflow-y: auto; font-family: monospace; font-size: 12px; color: #a7f3d0; white-space: pre-wrap; }
+    .logs { background: #020617; border: 1px solid #334155; border-radius: 8px; padding: 12px; height: 220px; overflow-y: auto; font-family: monospace; font-size: 12px; color: #a7f3d0; white-space: pre-wrap; word-break: break-word; }
     .fail-item { background: #450a0a; border: 1px solid #991b1b; padding: 10px; border-radius: 8px; margin-top: 8px; font-size: 13px; }
     .ch-item { display: flex; justify-content: space-between; align-items: center; padding: 10px; border-bottom: 1px solid #334155; gap: 10px; }
     .web-item { display: flex; align-items: flex-start; gap: 10px; padding: 10px; border-bottom: 1px solid #334155; }
@@ -56,6 +56,8 @@
     .badge { display: inline-block; padding: 3px 9px; border-radius: 20px; font-size: 12px; font-weight: 700; background: #334155; }
     .badge.running { background: #065f46; color: #6ee7b7; }
     .badge.paused_on_error { background: #991b1b; color: #fecaca; }
+    .badge.locked { background: #7f1d1d; color: #fecaca; font-size: 11px; }
+    .badge.unlocked { background: #065f46; color: #6ee7b7; font-size: 11px; }
     .msg-box { margin-top: 10px; padding: 10px; border-radius: 8px; font-size: 13px; display: none; background: #1e3a8a; color: #bfdbfe; }
     a.link { color: #38bdf8; text-decoration: none; font-size: 14px; }
   </style>
@@ -245,18 +247,17 @@
     <!-- TAB 6: PRO WEB-TO-TELEGRAM DEEP EXTRACTOR -->
     <div id="tab-web" class="tab-panel">
       <div class="card">
-        <h2>Web-to-Telegram Pro Extractor (x-access-token + cURL + Crawler) <span id="webBadge" class="badge">idle</span></h2>
+        <h2>Web-to-Telegram Pro Extractor (Classplus Resolver + cURL) <span id="webBadge" class="badge">idle</span></h2>
         <p style="font-size:13px;color:#94a3b8;margin-top:0">
-          Direct <code>x-access-token</code>, 1-Click cURL Auto-Fill, Subfolder Crawler, Auto-Login aur Client-Side Lock Bypass.
+          Direct <code>x-access-token</code>, 1-Click cURL Auto-Fill (no 304 cache), Classplus Subfolder Crawler + Signed URL Resolver, aur Raw JSON Inspector.
         </p>
 
-        <!-- PRO SHORTCUT: 1-CLICK CURL AUTO-FILL -->
         <div class="curl-box">
           <div style="font-size:13px;font-weight:700;color:#c4b5fd;margin-bottom:4px">
-            ⚡ Pro Shortcut: 1-Click cURL Auto-Importer (LocalStorage ki zaroorat khatam)
+            ⚡ 1-Click cURL Auto-Importer (304 cache headers khud hatata hai)
           </div>
           <div style="font-size:12px;color:#cbd5e1;margin-bottom:8px">
-            DevTools (F12) → Network → Fetch/XHR mein kisi bhi course/content API par Right-Click → <b>Copy → Copy as cURL (bash)</b> karein aur yahan paste kar dein. Ye khud API URL, <code>x-access-token</code>, Cookie aur saare extra headers bhar dega.
+            DevTools (F12) → Network → Fetch/XHR mein <code>content/get</code> API par Right-Click → <b>Copy → Copy as cURL (bash)</b> karein aur yahan paste karke button dabayein.
           </div>
           <textarea id="webCurlInput" rows="2" placeholder="curl 'https://api.classplusapp.com/v2/course/content/get?courseId=...' -H 'x-access-token: eyJ...'"></textarea>
           <button class="purple" onclick="parseCurlFill()">Auto-Fill Form from cURL</button>
@@ -264,7 +265,7 @@
 
         <div class="row" style="margin-top:10px">
           <div>
-            <label>Course / Video Page URL (Jahan videos pade hain)</label>
+            <label>Course / Video Page URL (ya API URL)</label>
             <input type="text" id="webUrl" placeholder="https://web.classplusapp.com/store/course/..." />
           </div>
           <div>
@@ -273,17 +274,16 @@
           </div>
         </div>
 
-        <label>Extra Backend API / JSON URL (Course Content API — cURL se auto-fill ho jata hai)</label>
+        <label>Extra Backend API / JSON URL (cURL se auto-fill hota hai)</label>
         <input type="text" id="webApiUrl" placeholder="https://api.classplusapp.com/v2/course/content/get?courseId=..." />
 
-        <!-- DIRECT TOKEN & HEADERS BOX -->
         <div class="sub-box">
           <div style="font-size:13px;font-weight:700;color:#38bdf8;margin-bottom:6px">
-            Direct Auth Tokens &amp; Custom Headers (Classplus / LMS / Protected Sites)
+            Direct Auth Tokens &amp; Custom Headers
           </div>
           <div class="row">
             <div>
-              <label>x-access-token Header (Direct Token Box)</label>
+              <label>x-access-token Header</label>
               <input type="text" id="webXToken" placeholder="eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9..." />
             </div>
             <div>
@@ -297,13 +297,13 @@
               <input type="text" id="webCookie" placeholder="session_id=abc; token=xyz" />
             </div>
             <div>
-              <label>Custom Extra Headers (JSON — e.g. api-version, region, org-id)</label>
+              <label>Custom Extra Headers (JSON)</label>
               <input type="text" id="webCustomHeaders" placeholder='{"api-version":"43","region":"IN"}' />
             </div>
           </div>
 
           <div style="font-size:13px;font-weight:700;color:#38bdf8;margin:14px 0 6px">
-            Optional: Browser Storage Injection (Agar cURL/Token na ho)
+            Optional: Browser Storage Injection
           </div>
           <div class="row">
             <div>
@@ -311,13 +311,13 @@
               <textarea id="webLocalStorage" rows="2" placeholder='{"token":"eyJ..."}'></textarea>
             </div>
             <div>
-              <label>SessionStorage JSON (Console: <code>copy(JSON.stringify(sessionStorage))</code>)</label>
+              <label>SessionStorage JSON</label>
               <textarea id="webSessionStorage" rows="2" placeholder='{"accessToken":"eyJ..."}'></textarea>
             </div>
           </div>
 
           <div style="font-size:13px;font-weight:700;color:#38bdf8;margin:14px 0 6px">
-            Optional: Auto-Login (Sirf Email/Phone + Password wali sites ke liye)
+            Optional: Auto-Login (Email/Phone + Password sites ke liye)
           </div>
           <div class="row">
             <div>
@@ -343,7 +343,7 @@
           <div>
             <div class="check-row" style="margin-top:28px">
               <input type="checkbox" id="webCrawlFolders" checked />
-              <label for="webCrawlFolders" style="margin:0">Auto-Crawl Nested Subfolders (Course folders ke andar ke sabhi videos nikale)</label>
+              <label for="webCrawlFolders" style="margin:0">Auto-Crawl All Nested Subfolders (40 folders tak)</label>
             </div>
           </div>
         </div>
@@ -353,16 +353,16 @@
           <label for="webJsSniff" style="margin:0">React / JS Bundle + API Auto-Sniffer</label>
         </div>
         <div class="check-row">
-          <input type="checkbox" id="webHeadless" checked />
-          <label for="webHeadless" style="margin:0">Headless Browser Mode (Playwright Chromium Network Sniffer + Token Injection)</label>
+          <input type="checkbox" id="webHeadless" />
+          <label for="webHeadless" style="margin:0">Headless Browser Mode (cURL/API use karte waqt OFF rakhein; non-API sites ke liye ON karein)</label>
         </div>
         <div class="check-row">
           <input type="checkbox" id="webBypassLock" checked />
-          <label for="webBypassLock" style="margin:0">Client-Side Lock Bypass (API JSON mein isPaid/locked/didStudentPay flags auto-unlock kare)</label>
+          <label for="webBypassLock" style="margin:0">Client-Side Lock Bypass (Browser Mode ke liye)</label>
         </div>
         <div class="check-row">
           <input type="checkbox" id="webAutoClick" checked />
-          <label for="webAutoClick" style="margin:0">Auto-Click Lessons/Folders (Hidden stream URLs trigger karne ke liye)</label>
+          <label for="webAutoClick" style="margin:0">Auto-Click Lessons/Folders (Browser Mode ke liye)</label>
         </div>
         <div class="check-row">
           <input type="checkbox" id="webStrict" checked />
@@ -370,7 +370,7 @@
         </div>
 
         <div style="margin-top:14px">
-          <button id="webScanBtn" onclick="scanWebPage()">1. Deep Scan Page (Token + Crawler + Sniffer)</button>
+          <button id="webScanBtn" onclick="scanWebPage()">1. Deep Scan Page (Classplus + Crawler)</button>
           <button class="green" id="webStartBtn" onclick="startWebUpload(false)" disabled>2. Upload Selected to Telegram</button>
           <button class="green" onclick="startWebUpload(true)">Retry Failed / Resume</button>
           <button class="gray" onclick="pauseWebUpload()">Pause</button>
@@ -383,9 +383,20 @@
         <div id="webApisList" class="logs" style="height:120px"></div>
       </div>
 
+      <!-- NEW: COURSE ITEMS & RAW JSON INSPECTOR -->
+      <div class="card" id="webInspectCard" style="display:none">
+        <h2>Course Content Inspector (Unlocked vs Server-Locked)</h2>
+        <div id="webItemsList" style="max-height:240px;overflow-y:auto;margin-bottom:12px"></div>
+        <div style="display:flex;justify-content:space-between;align-items:center">
+          <label style="margin:0">Raw API JSON Preview (Server ne kya bheja)</label>
+          <button class="gray" style="margin:0;padding:4px 10px;font-size:12px" onclick="copyRawJson()">Copy Raw JSON</button>
+        </div>
+        <div id="webRawJson" class="logs" style="height:140px;margin-top:6px;color:#fde68a"></div>
+      </div>
+
       <div class="card" id="webFoundCard" style="display:none">
         <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px">
-          <h2 style="margin:0">Caught Videos (<span id="webFoundCount">0</span>)</h2>
+          <h2 style="margin:0">Caught Playable Videos (<span id="webFoundCount">0</span>)</h2>
           <div>
             <button class="purple" style="margin:0;padding:6px 10px;font-size:12px" onclick="exportWebJson()">Export JSON</button>
             <button class="gray" style="margin:0;padding:6px 10px;font-size:12px" onclick="toggleAllWeb(true)">Select All</button>
@@ -417,6 +428,7 @@
   let pollTimer = null;
   let formHydrated = false;
   let scannedWebVideos = [];
+  let lastRawSample = "";
 
   async function api(url, method = "GET", body = null) {
     const opts = { method, headers: { "X-Admin-Pass": adminPass } };
@@ -576,9 +588,9 @@
       const res = await api("/api/custom/web/parse-curl", "POST", { curl: raw });
       if (res.api_url) {
         document.getElementById("webApiUrl").value = res.api_url;
-        if (!document.getElementById("webUrl").value.trim()) {
-          document.getElementById("webUrl").value = res.api_url;
-        }
+        document.getElementById("webUrl").value = res.api_url;
+        // Direct API URL milte hi Headless Browser OFF kar dein taaki fast scan ho aur crash na ho
+        document.getElementById("webHeadless").checked = false;
       }
       if (res.x_access_token) document.getElementById("webXToken").value = res.x_access_token;
       if (res.auth_header) document.getElementById("webAuth").value = res.auth_header;
@@ -590,12 +602,18 @@
       if (res.x_access_token) filled.push("x-access-token");
       if (res.auth_header) filled.push("Authorization");
       if (res.cookie_str) filled.push("Cookie");
-      if (res.custom_headers_json) filled.push(`Extra Headers (${Object.keys(res.custom_headers || {}).length})`);
+      if (res.custom_headers_json) filled.push(`Headers (${Object.keys(res.custom_headers || {}).length})`);
 
-      showBox("webMsg", `Auto-Fill Done! Pakda gaya: ${filled.join(", ") || "Kuch nahi mila"}. Ab '1. Deep Scan Page' dabayein!`);
+      showBox("webMsg", `Auto-Fill Done (304 cache headers saaf ho gaye)! Pakda gaya: ${filled.join(", ")}. Ab '1. Deep Scan Page' dabayein!`);
     } catch (e) {
       showBox("webMsg", "cURL Error: " + e.message);
     }
+  }
+
+  function copyRawJson() {
+    if (!lastRawSample) return;
+    navigator.clipboard.writeText(lastRawSample);
+    showBox("webMsg", "Raw JSON preview clipboard par copy ho gaya!");
   }
 
   async function scanWebPage() {
@@ -603,7 +621,7 @@
     if (!url) return showBox("webMsg", "Course Page URL ya Extra API URL daalein.");
     const btn = document.getElementById("webScanBtn");
     btn.disabled = true;
-    showBox("webMsg", "Deep Scan + Token Injection + Subfolder Crawler chal raha hai... 15-45 sec rukein...");
+    showBox("webMsg", "Deep Scan + Classplus Subfolder Crawler + Signed URL Resolver chal raha hai...");
     try {
       const data = await api("/api/custom/web/scan", "POST", {
         url,
@@ -626,6 +644,7 @@
       scannedWebVideos = data.videos || [];
       const m = data.scan_meta || {};
 
+      // Sniffed APIs
       const apiCard = document.getElementById("webApisCard");
       const apiList = document.getElementById("webApisList");
       if (m.sniffed_apis && m.sniffed_apis.length) {
@@ -635,12 +654,41 @@
         apiCard.style.display = "none";
       }
 
+      // Course Items & Raw JSON Inspector
+      const inspCard = document.getElementById("webInspectCard");
+      const itemsList = document.getElementById("webItemsList");
+      const rawBox = document.getElementById("webRawJson");
+      lastRawSample = m.raw_json_sample || "";
+
+      if ((m.course_items && m.course_items.length) || lastRawSample) {
+        inspCard.style.display = "block";
+        itemsList.innerHTML = "";
+        (m.course_items || []).forEach(it => {
+          const r = document.createElement("div");
+          r.className = "ch-item";
+          const left = document.createElement("div");
+          left.innerHTML = `<span class="badge" style="font-size:10px;margin-right:6px"></span><b></b><div style="font-size:12px;color:#94a3b8;margin-top:2px"></div>`;
+          left.querySelector(".badge").textContent = it.type;
+          left.querySelector("b").textContent = it.name;
+          left.querySelector("div").textContent = it.status;
+          const right = document.createElement("span");
+          right.className = "badge " + (it.locked ? "locked" : "unlocked");
+          right.textContent = it.locked ? "LOCKED" : "OPEN";
+          r.appendChild(left);
+          r.appendChild(right);
+          itemsList.appendChild(r);
+        });
+        rawBox.textContent = lastRawSample || "No JSON response captured.";
+      } else {
+        inspCard.style.display = "none";
+      }
+
       const summary = [
         `Token: ${m.token_active ? "ON" : "OFF"}`,
         `APIs: ${(m.apis_probed || 0) + (m.browser_api_hits || 0)}`,
-        m.folders_crawled ? `Subfolders: ${m.folders_crawled}` : "",
-        m.lock_flags_patched ? `Locks Patched: ${m.lock_flags_patched}` : "",
-        m.login_note || "",
+        `Subfolders: ${m.folders_crawled || 0}`,
+        m.signed_urls_resolved ? `Signed URLs: ${m.signed_urls_resolved}` : "",
+        m.server_locked_videos ? `Server-Locked Videos: ${m.server_locked_videos}` : "",
         m.browser_note || ""
       ].filter(Boolean).join(" | ");
 
@@ -651,7 +699,7 @@
       if (!scannedWebVideos.length) {
         document.getElementById("webFoundCard").style.display = "none";
         document.getElementById("webStartBtn").disabled = true;
-        showBox("webMsg", `0 videos mile (${summary}). Sniffed Backend APIs box mein status code (200/401/403) check karein.`);
+        showBox("webMsg", `0 playable videos mile (${summary}). Niche 'Course Content Inspector' aur 'Raw API JSON Preview' dekhein.`);
         return;
       }
 
@@ -672,7 +720,7 @@
 
       document.getElementById("webFoundCard").style.display = "block";
       document.getElementById("webStartBtn").disabled = false;
-      showBox("webMsg", `Total ${scannedWebVideos.length} videos mil gaye! (${summary})`);
+      showBox("webMsg", `Total ${scannedWebVideos.length} playable videos mil gaye! (${summary})`);
     } catch (e) {
       showBox("webMsg", "Scan Error: " + e.message);
     } finally {
