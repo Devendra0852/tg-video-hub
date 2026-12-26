@@ -15,7 +15,7 @@ from telethon.errors import FileReferenceExpiredError
 
 from state_store import store
 from copier_engine import copier
-from custom_features import router as custom_router
+from custom_features import router as custom_router, init_custom_features
 
 API_ID = int(os.environ["API_ID"])
 API_HASH = os.environ["API_HASH"]
