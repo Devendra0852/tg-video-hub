@@ -4,3 +4,6 @@ telethon
 cryptg
 httpx
 psutil
+yt-dlp
+beautifulsoup4
+imageio-ffmpeg
