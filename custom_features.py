@@ -16,7 +16,6 @@ from fastapi import APIRouter, Depends, Header, HTTPException, Request
 from telethon.errors import FloodWaitError
 from state_store import store
 
-# Render par Playwright Chromium delete na ho isliye project folder ke andar path set karein
 os.environ.setdefault("PLAYWRIGHT_BROWSERS_PATH", os.path.abspath("./pw-browsers"))
 
 router = APIRouter(prefix="/api/custom", tags=["Future Features"])
@@ -36,8 +35,8 @@ REGISTERED_PLUGINS = [
     },
     {
         "id": "web_video_extractor",
-        "name": "Web-to-Telegram Pro Extractor (Classplus Resolver + cURL + Inspector)",
-        "description": "Classplus courseContent crawler, jw-signed-url resolver, Raw JSON Inspector, x-access-token, cURL auto-fill aur Headless Browser sniffer.",
+        "name": "Web-to-Telegram Pro Extractor (Classplus Thumbnail-to-Stream Resolver)",
+        "description": "Classplus thumbnailUrl se master.m3u8 + jw-signed-url resolver, Auto Re-Sign uploader, Subfolder Crawler aur Raw JSON Inspector.",
         "endpoint": "/api/custom/web/status",
         "method": "GET"
     }
@@ -65,12 +64,12 @@ async def list_plugins(_: bool = Depends(verify_admin)):
 async def quick_check(_: bool = Depends(verify_admin)):
     return {
         "ok": True,
-        "message": "Future Feature System + Classplus Pro Extractor 100% active hai!"
+        "message": "Future Feature System + Classplus Thumbnail-to-Stream Resolver 100% active hai!"
     }
 
 
 # =========================================================
-# PRO WEB-TO-TELEGRAM EXTRACTOR (CLASSPLUS + cURL + INSPECTOR)
+# PRO WEB-TO-TELEGRAM EXTRACTOR (CLASSPLUS THUMBNAIL RESOLVER)
 # =========================================================
 
 CHROME_UA = (
@@ -86,8 +85,8 @@ EMBED_HOST_RE = re.compile(
     r"cloudflarestream\.com|videodelivery\.net|dailymotion\.com/embed|wistia\.net|"
     r"fast\.wistia|jwplatform\.com|cdn\.jwplayer\.com|loom\.com/embed|streamable\.com|"
     r"drive\.google\.com/file|mux\.com|vdocipher\.com|gumlet\.io|bunnycdn|"
-    r"media-cdn\.classplusapp\.com|videos\.classplusapp\.com|tencdn\.classplusapp\.com|"
-    r"cpvod\.testbook\.com|d1d34p8vz63oiq\.cloudfront\.net)",
+    r"media-cdn\.classplusapp\.com|akamai-cdn\.classplusapp\.com|videos\.classplusapp\.com|"
+    r"tencdn\.classplusapp\.com|cpvod\.testbook\.com|d1d34p8vz63oiq\.cloudfront\.net)",
     re.IGNORECASE
 )
 RAW_URL_RE = re.compile(r'https?://[^\s"\'<>\\)\]}]+', re.IGNORECASE)
@@ -127,6 +126,11 @@ IGNORED_CURL_HEADERS = {
     "accept-language", "referer", "origin",
     "if-none-match", "if-modified-since", "if-match", "if-unmodified-since"
 }
+
+SIGNER_ENDPOINTS = [
+    "https://api.classplusapp.com/cams/uploader/video/jw-signed-url",
+    "https://api.classplusapp.com/v2/cams/uploader/video/jw-signed-url",
+]
 
 
 def parse_curl_command(raw_curl: str) -> dict:
@@ -305,6 +309,23 @@ def _build_headers(
     return headers
 
 
+def _build_cdn_headers(page_url: str = ""):
+    headers = {
+        "User-Agent": CHROME_UA,
+        "Accept": "*/*",
+        "Accept-Language": "en-US,en;q=0.9",
+    }
+    if "classplusapp.com" in (page_url or "").lower():
+        headers["Origin"] = "https://web.classplusapp.com"
+        headers["Referer"] = "https://web.classplusapp.com/"
+    elif page_url:
+        parsed = urlparse(page_url)
+        if parsed.scheme and parsed.netloc:
+            headers["Referer"] = page_url
+            headers["Origin"] = f"{parsed.scheme}://{parsed.netloc}"
+    return headers
+
+
 def _unescape_text(raw: str) -> str:
     s = html.unescape(raw or "")
     s = s.replace("\\/", "/").replace("\\u002F", "/").replace("\\u002f", "/")
@@ -337,8 +358,7 @@ def _is_candidate_video_url(u: str) -> str:
     if not u or _is_image_or_static(u):
         return ""
     low = u.lower()
-    # API JSON endpoints ko video URL mat maano
-    if "/v2/course/content/get" in low or "/api/v" in low and not MEDIA_EXT_RE.search(u):
+    if "/v2/course/content/get" in low or ("/api/v" in low and not MEDIA_EXT_RE.search(u)):
         return ""
     if MEDIA_EXT_RE.search(u):
         if ".m3u8" in low:
@@ -443,34 +463,158 @@ def _walk_json_for_videos(data, add_item, base_url: str, source_tag: str, inheri
 
 
 # =========================================================
-# CLASSPLUS DEDICATED PARSER & SIGNED-URL RESOLVER
+# CLASSPLUS THUMBNAIL-TO-STREAM & SIGNED-URL RESOLVER
 # =========================================================
 
-async def _resolve_classplus_signed_url(hc: httpx.AsyncClient, raw_url: str, meta: dict) -> str:
-    if not raw_url:
-        return ""
-    # Agar URL pehle se signed query params (Policy / Signature / token) ke saath ho
-    if any(k in raw_url for k in ("Signature=", "Policy=", "hdnts=", "token=")):
-        return raw_url
+def _derive_manifest_candidates_from_thumb(thumb_url: str):
+    """
+    thumbnailUrl e.g.:
+    https://akamai-cdn.classplusapp.com/media/320681/lc/biuwn-9868676n_encn/thumbnail.png
+    se possible unsigned master.m3u8 / playlist.m3u8 candidates banata hai.
+    """
+    if not thumb_url or not thumb_url.startswith(("http://", "https://")):
+        return []
+    clean_thumb = thumb_url.split("?")[0].strip()
+    if not re.search(r"\.(png|jpg|jpeg|webp)$", clean_thumb, re.IGNORECASE):
+        return []
+
+    base_dir = re.sub(r"/[^/]+\.(png|jpg|jpeg|webp)$", "", clean_thumb, flags=re.IGNORECASE)
+    if not base_dir or base_dir == clean_thumb:
+        return []
+
+    parsed = urlparse(base_dir)
+    host = (parsed.netloc or "").lower()
+    path = parsed.path
+
+    candidates = []
+    # 1. Exact same CDN host + master.m3u8 (most reliable for akamai-cdn / tencdn / media-cdn)
+    candidates.append(("same_master", f"{base_dir}/master.m3u8"))
+    candidates.append(("same_playlist", f"{base_dir}/playlist.m3u8"))
+
+    # 2. Host swap fallback (akamai-cdn <-> media-cdn)
+    if "akamai-cdn.classplusapp.com" in host:
+        alt_base = f"https://media-cdn.classplusapp.com{path}"
+        candidates.append(("mediacdn_master", f"{alt_base}/master.m3u8"))
+    elif "media-cdn.classplusapp.com" in host:
+        alt_base = f"https://akamai-cdn.classplusapp.com{path}"
+        candidates.append(("akamai_master", f"{alt_base}/master.m3u8"))
+
+    # 3. Agar /lc/<id>_encn/ format ho to without _encn bhi backup try
+    if base_dir.endswith("_encn"):
+        no_enc = base_dir[:-5]
+        candidates.append(("noenc_master", f"{no_enc}/master.m3u8"))
+
+    return candidates
+
+
+def _apply_pattern_to_thumb(thumb_url: str, pattern_name: str) -> str:
+    for pname, cand_url in _derive_manifest_candidates_from_thumb(thumb_url):
+        if pname == pattern_name:
+            return cand_url
+    cands = _derive_manifest_candidates_from_thumb(thumb_url)
+    return cands[0][1] if cands else ""
+
+
+async def _sign_url_via_endpoint(hc: httpx.AsyncClient, raw_url: str, signer_ep: str, meta: dict = None):
     try:
-        sr = await hc.get(
-            "https://api.classplusapp.com/cams/uploader/video/jw-signed-url",
-            params={"url": raw_url},
-            timeout=12.0
-        )
+        sr = await hc.get(signer_ep, params={"url": raw_url}, timeout=12.0)
+        if meta is not None and len(meta["sniffed_apis"]) < 30:
+            meta["sniffed_apis"].append(f"[{sr.status_code}] SIGN {signer_ep.split('/')[-1]} -> {raw_url.split('/')[-2]}/{raw_url.split('/')[-1]}")
         if sr.status_code == 200:
             sj = sr.json()
-            # Classplus kabhi {"url": "..."} aur kabhi {"data": {"url": "..."}} bhejta hai
-            signed = sj.get("url") or (sj.get("data") or {}).get("url") or (sj.get("drmUrls") or {}).get("manifestUrl")
+            signed = (
+                sj.get("url")
+                or (sj.get("data") or {}).get("url")
+                or (sj.get("drmUrls") or {}).get("manifestUrl")
+            )
             if signed and isinstance(signed, str) and signed.startswith("http"):
-                meta["signed_urls_resolved"] += 1
-                return signed
+                return signed, sr.status_code, ""
+            return "", sr.status_code, str(sj)[:120]
+        return "", sr.status_code, (sr.text or "")[:120]
+    except Exception as e:
+        return "", 0, str(e)[:100]
+
+
+async def _verify_hls_playable(stream_url: str) -> tuple:
+    try:
+        async with httpx.AsyncClient(headers=_build_cdn_headers("https://web.classplusapp.com/"), follow_redirects=True, timeout=10.0, verify=False) as cdn_hc:
+            r = await cdn_hc.get(stream_url)
+            if r.status_code == 200:
+                head = (r.text or "")[:400]
+                if "#EXTM3U" in head or "video" in (r.headers.get("content-type") or "").lower():
+                    return True, 200
+            return False, r.status_code
     except Exception:
-        pass
-    return raw_url
+        return False, 0
 
 
-async def _parse_classplus_course_content(hc: httpx.AsyncClient, j_obj: dict, folder_prefix: str, cur_url: str, add_item, meta: dict):
+async def _resolve_classplus_signed_url(hc: httpx.AsyncClient, raw_url: str, meta: dict, preferred_signer: str = None) -> tuple:
+    if not raw_url:
+        return "", "", ""
+    if any(k in raw_url for k in ("Signature=", "Policy=", "hdnts=", "token=")):
+        return raw_url, "", ""
+
+    endpoints = [preferred_signer] if preferred_signer else SIGNER_ENDPOINTS
+    last_err = ""
+    for ep in endpoints:
+        signed, code, err = await _sign_url_via_endpoint(hc, raw_url, ep, meta)
+        if signed:
+            meta["signed_urls_resolved"] += 1
+            return signed, ep, ""
+        last_err = f"HTTP {code}: {err}"
+    return "", "", last_err
+
+
+async def _resolve_video_from_thumbnail(hc: httpx.AsyncClient, thumb_url: str, meta: dict, cached_recipe: dict):
+    """
+    Thumbnail URL se working playable HLS URL nikalta hai.
+    Returns: (playable_url, raw_unsigned_url, signer_ep, status_note)
+    """
+    # Fast path: agar is course ka working pattern pehle video par mil chuka hai
+    if cached_recipe.get("pattern"):
+        cand_url = _apply_pattern_to_thumb(thumb_url, cached_recipe["pattern"])
+        if not cand_url:
+            return "", "", "", "Thumbnail path parse nahi hua"
+        signer_ep = cached_recipe.get("signer_ep")
+        if signer_ep == "DIRECT":
+            return cand_url, cand_url, "DIRECT", "UNLOCKED via Thumbnail (Direct HLS)"
+        signed, ep_used, err = await _resolve_classplus_signed_url(hc, cand_url, meta, preferred_signer=signer_ep)
+        if signed:
+            return signed, cand_url, ep_used, "UNLOCKED via Thumbnail + jw-signed-url"
+        return "", "", "", f"Sign fail: {err[:80]}"
+
+    # Discovery path: pehle video par saare candidate patterns + signer endpoints test + verify karein
+    candidates = _derive_manifest_candidates_from_thumb(thumb_url)
+    if not candidates:
+        return "", "", "", "Valid thumbnailUrl nahi mila"
+
+    last_diag = "No playable stream"
+    for pname, cand_url in candidates:
+        # 1. Try signing via jw-signed-url endpoints
+        for ep in SIGNER_ENDPOINTS:
+            signed, code, err = await _sign_url_via_endpoint(hc, cand_url, ep, meta)
+            if signed:
+                ok, vcode = await _verify_hls_playable(signed)
+                if ok:
+                    cached_recipe["pattern"] = pname
+                    cached_recipe["signer_ep"] = ep
+                    meta["signed_urls_resolved"] += 1
+                    return signed, cand_url, ep, f"UNLOCKED via Thumbnail ({pname} + signed OK)"
+                last_diag = f"Signed mila par CDN ne HTTP {vcode} diya ({pname})"
+            else:
+                last_diag = f"Signer HTTP {code} ({err[:60]})"
+
+        # 2. Try direct unsigned HLS (agar bina sign ke open ho)
+        ok_direct, dcode = await _verify_hls_playable(cand_url)
+        if ok_direct:
+            cached_recipe["pattern"] = pname
+            cached_recipe["signer_ep"] = "DIRECT"
+            return cand_url, cand_url, "DIRECT", f"UNLOCKED via Thumbnail ({pname} direct OK)"
+
+    return "", "", "", f"SERVER LOCKED ({last_diag})"
+
+
+async def _parse_classplus_course_content(hc: httpx.AsyncClient, j_obj: dict, folder_prefix: str, cur_url: str, add_item, meta: dict, cached_recipe: dict):
     data_node = j_obj.get("data") if isinstance(j_obj, dict) else None
     items = None
     if isinstance(data_node, dict) and isinstance(data_node.get("courseContent"), list):
@@ -482,7 +626,9 @@ async def _parse_classplus_course_content(hc: httpx.AsyncClient, j_obj: dict, fo
         return []
 
     subfolders = []
-    for item in items:
+    videos_to_resolve = []
+
+    for idx, item in enumerate(items):
         if not isinstance(item, dict):
             continue
         ctype = item.get("contentType")
@@ -491,10 +637,9 @@ async def _parse_classplus_course_content(hc: httpx.AsyncClient, j_obj: dict, fo
         item_id = item.get("id")
         is_locked = bool(item.get("isLocked") in (1, True, "1", "true"))
 
-        # Folder (contentType == 1)
         if ctype == 1 and item_id is not None:
             subfolders.append((str(item_id), name))
-            if len(meta["course_items"]) < 120:
+            if len(meta["course_items"]) < 150:
                 meta["course_items"].append({
                     "type": "FOLDER",
                     "name": full_name,
@@ -503,40 +648,92 @@ async def _parse_classplus_course_content(hc: httpx.AsyncClient, j_obj: dict, fo
                 })
             continue
 
-        # Video (contentType == 2) ya koi bhi item jisme video URL ho
         raw_url = str(item.get("url") or "").strip()
         if not raw_url and isinstance(item.get("resources"), dict):
             raw_url = str(item["resources"].get("url") or "").strip()
         if not raw_url and isinstance(item.get("drmUrls"), dict):
             raw_url = str(item["drmUrls"].get("manifestUrl") or "").strip()
 
+        thumb_url = str(item.get("thumbnailUrl") or item.get("thumbnail") or "").strip()
+        is_drm = bool(item.get("drmProtected") in (1, True, "1", "true"))
+
         if ctype == 2 or (raw_url and not _is_image_or_static(raw_url)):
-            if raw_url and not _is_image_or_static(raw_url):
-                final_url = await _resolve_classplus_signed_url(hc, raw_url, meta)
-                add_item(final_url, full_name, "classplus_video", base_u=cur_url)
-                if len(meta["course_items"]) < 120:
-                    meta["course_items"].append({
-                        "type": "VIDEO",
-                        "name": full_name,
-                        "locked": is_locked,
-                        "status": "UNLOCKED (Playable URL mila)"
-                    })
-            else:
-                meta["server_locked_videos"] += 1
-                if len(meta["course_items"]) < 120:
-                    meta["course_items"].append({
-                        "type": "VIDEO",
-                        "name": full_name,
-                        "locked": True,
-                        "status": "SERVER LOCKED (API ne 'url' khali bheja — paid enrollment required)"
-                    })
+            videos_to_resolve.append({
+                "idx": idx,
+                "name": full_name,
+                "raw_url": raw_url if (raw_url and not _is_image_or_static(raw_url)) else "",
+                "thumb_url": thumb_url,
+                "is_locked": is_locked,
+                "is_drm": is_drm
+            })
         elif ctype == 3:
-            if len(meta["course_items"]) < 120:
+            if len(meta["course_items"]) < 150:
                 meta["course_items"].append({
                     "type": "DOC/PDF",
                     "name": full_name,
                     "locked": is_locked,
                     "status": "Document/PDF"
+                })
+
+    if not videos_to_resolve:
+        return subfolders
+
+    # Step A: Pehle ek thumbnail-only video par recipe discover karein (taaki baaki parallel fast hon)
+    if not cached_recipe.get("pattern"):
+        for v in videos_to_resolve:
+            if not v["raw_url"] and v["thumb_url"] and not v["is_drm"]:
+                signed, raw_u, ep, note = await _resolve_video_from_thumbnail(hc, v["thumb_url"], meta, cached_recipe)
+                v["_pre_resolved"] = (signed, raw_u, ep, note)
+                break
+
+    # Step B: Baaki saare videos ko 6x parallel resolve karein (exact order preserve rahega)
+    sem = asyncio.Semaphore(6)
+
+    async def resolve_one(v):
+        if "_pre_resolved" in v:
+            return v, v["_pre_resolved"]
+        async with sem:
+            if v["raw_url"]:
+                signed, ep, err = await _resolve_classplus_signed_url(hc, v["raw_url"], meta, preferred_signer=cached_recipe.get("signer_ep"))
+                final_u = signed or v["raw_url"]
+                return v, (final_u, v["raw_url"], ep, "UNLOCKED (Direct API URL)")
+            if v["is_drm"]:
+                return v, ("", "", "", "DRM Protected (Widevine encrypted)")
+            if v["thumb_url"] and cached_recipe.get("pattern"):
+                return v, await _resolve_video_from_thumbnail(hc, v["thumb_url"], meta, cached_recipe)
+            if v["thumb_url"] and not cached_recipe.get("failed_discovery"):
+                res = await _resolve_video_from_thumbnail(hc, v["thumb_url"], meta, cached_recipe)
+                if not res[0]:
+                    cached_recipe["failed_discovery"] = res[3]
+                return v, res
+            return v, ("", "", "", cached_recipe.get("failed_discovery") or "SERVER LOCKED (API ne url null bheja)")
+
+    resolved_list = await asyncio.gather(*(resolve_one(v) for v in videos_to_resolve))
+
+    for v, (playable_url, raw_unsigned, signer_ep, status_note) in resolved_list:
+        if playable_url:
+            add_item(
+                playable_url,
+                v["name"],
+                "classplus_thumb_stream" if not v["raw_url"] else "classplus_video",
+                base_u=cur_url,
+                extra_fields={"raw_url": raw_unsigned, "signer_ep": signer_ep}
+            )
+            if len(meta["course_items"]) < 150:
+                meta["course_items"].append({
+                    "type": "VIDEO",
+                    "name": v["name"],
+                    "locked": False,
+                    "status": status_note
+                })
+        else:
+            meta["server_locked_videos"] += 1
+            if len(meta["course_items"]) < 150:
+                meta["course_items"].append({
+                    "type": "VIDEO",
+                    "name": v["name"],
+                    "locked": True,
+                    "status": status_note
                 })
 
     return subfolders
@@ -576,6 +773,7 @@ async def _crawl_api_with_subfolders(hc: httpx.AsyncClient, start_api_url: str, 
     queue = deque([(start_api_url, "")])
     max_calls = 40 if crawl_folders else 1
     calls = 0
+    cached_recipe = {}
 
     while queue and calls < max_calls:
         cur_url, folder_prefix = queue.popleft()
@@ -599,10 +797,8 @@ async def _crawl_api_with_subfolders(hc: httpx.AsyncClient, start_api_url: str, 
             if txt.lstrip().startswith(("{", "[")):
                 j = json.loads(txt)
 
-                # 1. Pehle dedicated Classplus parser try karein
-                cp_folders = await _parse_classplus_course_content(hc, j, folder_prefix, cur_url, add_item, meta)
+                cp_folders = await _parse_classplus_course_content(hc, j, folder_prefix, cur_url, add_item, meta, cached_recipe)
 
-                # 2. Generic JSON walker bhi chalayein (non-Classplus sites ke liye)
                 if not cp_folders and not meta["course_items"]:
                     _walk_json_for_videos(j, add_item, cur_url, "custom_api", inherited_title=folder_prefix)
 
@@ -930,7 +1126,6 @@ async def _playwright_headless_sniff(
 
 
 def _extract_ytdlp_info(page_url: str, headers: dict):
-    # JSON API URLs par yt-dlp mat chalayein warna fake '#1 - get' aata hai
     low = page_url.lower()
     if any(k in low for k in ("api.classplusapp.com", "/v2/course/", "/api/", ".json")):
         return []
@@ -1022,17 +1217,20 @@ async def deep_scan_webpage(
         "raw_json_sample": ""
     }
 
-    def add_item(url_raw: str, title: str, source_type: str, base_u: str = page_url):
+    def add_item(url_raw: str, title: str, source_type: str, base_u: str = page_url, extra_fields: dict = None):
         clean = _clean_url(url_raw, base_u)
         if not clean or clean in seen or _is_image_or_static(clean):
             return
         seen.add(clean)
-        results.append({
+        entry = {
             "order": len(results) + 1,
             "title": (title or "").strip() or _guess_title_from_url(clean, f"Video #{len(results) + 1}"),
             "url": clean,
             "source_type": source_type
-        })
+        }
+        if extra_fields:
+            entry.update(extra_fields)
+        results.append(entry)
 
     page_title = ""
     iframes_to_probe = []
@@ -1040,13 +1238,11 @@ async def deep_scan_webpage(
 
     try:
         async with httpx.AsyncClient(headers=headers, follow_redirects=True, timeout=25.0, verify=False) as hc:
-            # 1. Agar Extra API URL diya hai to pehle poora API + Subfolders crawl karein
             if extra_api_url and extra_api_url.startswith(("http://", "https://")):
                 await _crawl_api_with_subfolders(hc, extra_api_url, add_item, meta, crawl_folders=crawl_folders)
                 if extra_api_url.strip() == page_url.strip():
                     crawled_primary_api = True
 
-            # 2. Main page_url scan karein (agar extra_api_url se alag ho)
             if not crawled_primary_api:
                 res = await hc.get(page_url)
                 ct = (res.headers.get("content-type") or "").lower()
@@ -1106,7 +1302,6 @@ async def deep_scan_webpage(
     except Exception as e:
         print(f"[WebScan] HTML/API scan warning: {e}")
 
-    # 3. Headless Browser sirf tab chalayein jab user ne explicitly ON kiya ho aur URL API JSON na ho
     is_direct_api_url = "api.classplusapp.com" in page_url.lower() or crawled_primary_api
     if use_browser and not is_direct_api_url:
         await _playwright_headless_sniff(
@@ -1126,7 +1321,6 @@ async def deep_scan_webpage(
             meta=meta
         )
 
-    # 4. yt-dlp sirf non-API webpages ke liye
     if not is_direct_api_url:
         ytdlp_items = await asyncio.to_thread(_extract_ytdlp_info, page_url, headers)
         for item in ytdlp_items:
@@ -1199,9 +1393,27 @@ class WebToTelegramEngine:
             await _tg_client.get_dialogs()
             return await _tg_client.get_entity(ref)
 
-    def _download_sync(self, video_item: dict, headers: dict):
-        order = video_item["order"]
-        url = video_item["url"]
+    async def _get_fresh_download_url(self, video_item: dict) -> str:
+        raw_u = (video_item.get("raw_url") or "").strip()
+        signer_ep = (video_item.get("signer_ep") or "").strip()
+        if raw_u and signer_ep and signer_ep != "DIRECT" and self.x_access_token:
+            api_headers = _build_headers(
+                "https://api.classplusapp.com/",
+                self.cookie_str,
+                self.auth_header,
+                self.x_access_token,
+                self.custom_headers
+            )
+            try:
+                async with httpx.AsyncClient(headers=api_headers, follow_redirects=True, timeout=15.0, verify=False) as hc:
+                    signed, _, _ = await _sign_url_via_endpoint(hc, raw_u, signer_ep)
+                    if signed:
+                        return signed
+            except Exception:
+                pass
+        return video_item["url"]
+
+    def _download_sync(self, order: int, download_url: str, headers: dict):
         out_tmpl = os.path.join(WEB_WORK_DIR, f"web_{order}.%(ext)s")
         ffmpeg_exe = _get_ffmpeg_path()
 
@@ -1234,7 +1446,7 @@ class WebToTelegramEngine:
 
         try:
             with yt_dlp.YoutubeDL(ydl_opts) as ydl:
-                info = ydl.extract_info(url, download=True)
+                info = ydl.extract_info(download_url, download=True)
                 if info and info.get("requested_downloads"):
                     fp = info["requested_downloads"][0].get("filepath")
                     if fp and os.path.exists(fp):
@@ -1245,9 +1457,9 @@ class WebToTelegramEngine:
         except Exception as ydl_err:
             if self.stop_flag:
                 raise
-            if MEDIA_EXT_RE.search(url) and ".m3u8" not in url.lower() and ".mpd" not in url.lower():
+            if MEDIA_EXT_RE.search(download_url) and ".m3u8" not in download_url.lower() and ".mpd" not in download_url.lower():
                 raw_path = os.path.join(WEB_WORK_DIR, f"web_{order}.mp4")
-                with httpx.stream("GET", url, headers=headers, follow_redirects=True, timeout=60.0, verify=False) as r:
+                with httpx.stream("GET", download_url, headers=headers, follow_redirects=True, timeout=60.0, verify=False) as r:
                     r.raise_for_status()
                     total = int(r.headers.get("content-length", 0))
                     done = 0
@@ -1318,21 +1530,27 @@ class WebToTelegramEngine:
     async def _process_one(self, dst_entity, video_item: dict):
         order = video_item["order"]
         title = video_item.get("title") or f"Video #{order}"
-        headers = _build_headers(
-            self.page_url or video_item["url"],
-            self.cookie_str,
-            self.auth_header,
-            self.x_access_token,
-            self.custom_headers
-        )
 
         self._cleanup_order_files(order)
         file_path = None
         try:
-            self.current = {"order": order, "title": title[:60], "phase": "downloading", "percent": 0.0}
-            self.log(f"[#{order}] Download shuru: {title[:50]}")
+            self.current = {"order": order, "title": title[:60], "phase": "signing & downloading", "percent": 0.0}
+            fresh_url = await self._get_fresh_download_url(video_item)
 
-            file_path = await asyncio.to_thread(self._download_sync, video_item, headers)
+            # Classplus CDN (Akamai/Media-CDN) ke liye clean browser headers bhejein taaki token se 403 na aaye
+            if "classplusapp.com" in fresh_url.lower() or "cloudfront.net" in fresh_url.lower():
+                dl_headers = _build_cdn_headers("https://web.classplusapp.com/")
+            else:
+                dl_headers = _build_headers(
+                    self.page_url or fresh_url,
+                    self.cookie_str,
+                    self.auth_header,
+                    self.x_access_token,
+                    self.custom_headers
+                )
+
+            self.log(f"[#{order}] Download shuru: {title[:50]}")
+            file_path = await asyncio.to_thread(self._download_sync, order, fresh_url, dl_headers)
             if self.stop_flag:
                 return False, "Paused by user"
 
