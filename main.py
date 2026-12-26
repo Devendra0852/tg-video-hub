@@ -76,6 +76,7 @@ async def lifespan(app: FastAPI):
     if not await client.is_user_authorized():
         raise RuntimeError("TG_SESSION valid nahi hai! Dobara generate karein.")
 
+    init_custom_features(client)
     await store.load(client)
     ping_bg_task = asyncio.create_task(auto_ping_loop())
 
