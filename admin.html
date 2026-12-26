@@ -41,7 +41,8 @@
     .stat .k { font-size: 12px; color: #94a3b8; }
     .stat .v { font-size: 20px; font-weight: 700; color: #38bdf8; margin-top: 4px; word-break: break-word; }
     .row { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; }
-    .check-row { display: flex; align-items: center; gap: 8px; margin-top: 12px; font-size: 14px; }
+    .check-row { display: flex; align-items: center; gap: 8px; margin-top: 10px; font-size: 14px; }
+    .sub-box { background: #0f172a; border: 1px solid #334155; border-radius: 10px; padding: 14px; margin-top: 12px; }
     .progress-bg { width: 100%; height: 14px; background: #0f172a; border-radius: 8px; overflow: hidden; margin-top: 8px; border: 1px solid #334155; }
     .progress-fill { height: 100%; background: #10b981; width: 0%; transition: width 0.3s; }
     .logs { background: #020617; border: 1px solid #334155; border-radius: 8px; padding: 12px; height: 220px; overflow-y: auto; font-family: monospace; font-size: 12px; color: #a7f3d0; white-space: pre-wrap; }
@@ -241,15 +242,15 @@
     <!-- TAB 6: WEB-TO-TELEGRAM DEEP EXTRACTOR -->
     <div id="tab-web" class="tab-panel">
       <div class="card">
-        <h2>Web-to-Telegram Deep Video Extractor <span id="webBadge" class="badge">idle</span></h2>
+        <h2>Web-to-Telegram Deep Extractor (Login + Lock Bypass) <span id="webBadge" class="badge">idle</span></h2>
         <p style="font-size:13px;color:#94a3b8;margin-top:0">
-          HTML, React JS bundles, hidden JSON APIs, Base64 aur Headless Browser network sniffer se bina video play kiye saare videos order mein pakad kar Telegram Target Channel mein upload karein.
+          Login wali sites aur client-side lock popups ke liye Auto-Login, LocalStorage Token, JSON Lock Patcher aur Auto-Click Network Sniffer.
         </p>
 
         <div class="row">
           <div>
-            <label>Website Page URL (ya Direct JSON API URL)</label>
-            <input type="text" id="webUrl" placeholder="https://example.com/course-page" />
+            <label>Course / Video Page URL (Jahan videos pade hain)</label>
+            <input type="text" id="webUrl" placeholder="https://example.com/course/123" />
           </div>
           <div>
             <label>Target Telegram Channel (-100 ID)</label>
@@ -257,49 +258,88 @@
           </div>
         </div>
 
-        <label>Optional: Extra Backend API / JSON URL (Agar React site kisi alag API se course load karti ho)</label>
+        <label>Optional: Extra Backend API / JSON URL</label>
         <input type="text" id="webApiUrl" placeholder="https://api.example.com/v1/courses/123 (Khali chhod sakte hain)" />
 
-        <div class="row">
-          <div>
-            <label>Optional: Browser Cookie (Agar server-side login/lock ho)</label>
-            <input type="text" id="webCookie" placeholder="session_id=abc; token=xyz (Khali chhod sakte hain)" />
+        <!-- LOGIN SECTION -->
+        <div class="sub-box">
+          <div style="font-size:13px;font-weight:700;color:#38bdf8;margin-bottom:6px">
+            Option A: Auto-Login (Agar site mein Email/Phone + Password se login hota ho)
           </div>
-          <div>
-            <label>Optional: Authorization Header</label>
-            <input type="text" id="webAuth" placeholder="Bearer eyJ... (Khali chhod sakte hain)" />
+          <div class="row">
+            <div>
+              <label>Login Page URL</label>
+              <input type="text" id="webLoginUrl" placeholder="https://example.com/login" />
+            </div>
+            <div>
+              <label>Email / Phone / Username</label>
+              <input type="text" id="webLoginEmail" placeholder="apna_email@gmail.com" />
+            </div>
+            <div>
+              <label>Password</label>
+              <input type="password" id="webLoginPass" placeholder="password" />
+            </div>
           </div>
+
+          <div style="font-size:13px;font-weight:700;color:#38bdf8;margin:14px 0 6px">
+            Option B: Existing Session (Agar OTP/Google Login hai to browser se copy karein)
+          </div>
+          <div class="row">
+            <div>
+              <label>Browser Cookie</label>
+              <input type="text" id="webCookie" placeholder="session_id=abc; token=xyz" />
+            </div>
+            <div>
+              <label>Authorization Header</label>
+              <input type="text" id="webAuth" placeholder="Bearer eyJ..." />
+            </div>
+          </div>
+          <label>LocalStorage JSON (React/Firebase sites ke liye — DevTools Console mein <code>JSON.stringify(localStorage)</code> chala kar paste karein)</label>
+          <textarea id="webLocalStorage" rows="2" placeholder='{"token":"eyJ...","user":"..."}'></textarea>
         </div>
 
-        <div class="row">
+        <div class="row" style="margin-top:8px">
           <div>
             <label>Gap Delay (Seconds)</label>
             <input type="number" id="webDelay" value="3" />
           </div>
           <div>
-            <div class="check-row" style="margin-top:26px">
+            <div class="check-row" style="margin-top:28px">
               <input type="checkbox" id="webJsSniff" checked />
-              <label for="webJsSniff" style="margin:0">React / JS Bundle + API Auto-Sniffer (Recommended)</label>
+              <label for="webJsSniff" style="margin:0">React / JS Bundle + API Auto-Sniffer</label>
             </div>
           </div>
         </div>
 
         <div class="check-row">
-          <input type="checkbox" id="webHeadless" />
-          <label for="webHeadless" style="margin:0">Headless Browser Mode (Playwright Chromium Network Sniffer — agar Playwright installed ho)</label>
+          <input type="checkbox" id="webHeadless" checked />
+          <label for="webHeadless" style="margin:0">Headless Browser Mode (Login + Lock Bypass + Network Sniffer ke liye ON rakhein)</label>
+        </div>
+        <div class="check-row">
+          <input type="checkbox" id="webBypassLock" checked />
+          <label for="webBypassLock" style="margin:0">Client-Side Lock Bypass (API JSON mein isPaid/locked/didStudentPay flags auto-unlock kare)</label>
+        </div>
+        <div class="check-row">
+          <input type="checkbox" id="webAutoClick" checked />
+          <label for="webAutoClick" style="margin:0">Auto-Click Lessons/Videos (Hidden stream URLs trigger karne ke liye)</label>
         </div>
         <div class="check-row">
           <input type="checkbox" id="webStrict" checked />
           <label for="webStrict" style="margin:0">Strict Order Mode (Fail hone par pehle failed poora kare)</label>
         </div>
 
-        <div style="margin-top:12px">
-          <button id="webScanBtn" onclick="scanWebPage()">1. Deep Scan Page (Videos Pakdein)</button>
+        <div style="margin-top:14px">
+          <button id="webScanBtn" onclick="scanWebPage()">1. Deep Scan Page (Login &amp; Catch Videos)</button>
           <button class="green" id="webStartBtn" onclick="startWebUpload(false)" disabled>2. Upload Selected to Telegram</button>
           <button class="green" onclick="startWebUpload(true)">Retry Failed / Resume</button>
           <button class="gray" onclick="pauseWebUpload()">Pause</button>
         </div>
         <div id="webMsg" class="msg-box"></div>
+      </div>
+
+      <div class="card" id="webApisCard" style="display:none">
+        <h2>Sniffed Backend APIs (Diagnostic)</h2>
+        <div id="webApisList" class="logs" style="height:110px"></div>
       </div>
 
       <div class="card" id="webFoundCard" style="display:none">
@@ -489,24 +529,45 @@
 
   async function scanWebPage() {
     const url = document.getElementById("webUrl").value.trim();
-    if (!url) return showBox("webMsg", "Pehle Webpage URL daalein.");
+    if (!url) return showBox("webMsg", "Pehle Course / Video Page URL daalein.");
     const btn = document.getElementById("webScanBtn");
     btn.disabled = true;
-    showBox("webMsg", "Deep Scan chal raha hai (HTML + React JS bundles + APIs + Base64)... 10-35 sec rukein...");
+    showBox("webMsg", "Scan + Login + Lock Bypass chal raha hai... 15-45 second rukein...");
     try {
       const data = await api("/api/custom/web/scan", "POST", {
         url,
         extra_api_url: document.getElementById("webApiUrl").value.trim(),
+        login_url: document.getElementById("webLoginUrl").value.trim(),
+        login_email: document.getElementById("webLoginEmail").value.trim(),
+        login_password: document.getElementById("webLoginPass").value.trim(),
         cookie_str: document.getElementById("webCookie").value.trim(),
         auth_header: document.getElementById("webAuth").value.trim(),
+        local_storage_json: document.getElementById("webLocalStorage").value.trim(),
         js_sniff: document.getElementById("webJsSniff").checked,
-        use_browser: document.getElementById("webHeadless").checked
+        use_browser: document.getElementById("webHeadless").checked,
+        bypass_client_lock: document.getElementById("webBypassLock").checked,
+        auto_click_videos: document.getElementById("webAutoClick").checked
       });
       scannedWebVideos = data.videos || [];
       const m = data.scan_meta || {};
-      const metaSummary = `[JS Bundles: ${m.js_bundles_scanned || 0} | APIs Probed: ${m.apis_probed || 0}` +
-        (m.browser_used ? ` | Browser APIs: ${m.browser_api_hits || 0}` : "") +
-        (m.browser_note ? ` | ${m.browser_note}` : "") + "]";
+
+      // Sniffed APIs dikhayein
+      const apiCard = document.getElementById("webApisCard");
+      const apiList = document.getElementById("webApisList");
+      if (m.sniffed_apis && m.sniffed_apis.length) {
+        apiCard.style.display = "block";
+        apiList.textContent = m.sniffed_apis.join("\n");
+      } else {
+        apiCard.style.display = "none";
+      }
+
+      const summary = [
+        `JS: ${m.js_bundles_scanned || 0}`,
+        `APIs: ${(m.apis_probed || 0) + (m.browser_api_hits || 0)}`,
+        m.lock_flags_patched ? `Lock Flags Unlocked: ${m.lock_flags_patched}` : "",
+        m.login_note || "",
+        m.browser_note || ""
+      ].filter(Boolean).join(" | ");
 
       document.getElementById("webFoundCount").textContent = scannedWebVideos.length;
       const list = document.getElementById("webFoundList");
@@ -515,7 +576,7 @@
       if (!scannedWebVideos.length) {
         document.getElementById("webFoundCard").style.display = "none";
         document.getElementById("webStartBtn").disabled = true;
-        showBox("webMsg", `0 videos mile ${metaSummary}. Agar site login ke baad API call karti hai to Cookie/Auth Header ya Extra Backend API URL daal kar try karein.`);
+        showBox("webMsg", `0 videos mile (${summary}). Agar lock server-side hai to Sniffed APIs box check karein.`);
         return;
       }
 
@@ -536,7 +597,7 @@
 
       document.getElementById("webFoundCard").style.display = "block";
       document.getElementById("webStartBtn").disabled = false;
-      showBox("webMsg", `Total ${scannedWebVideos.length} videos mil gaye! ${metaSummary}`);
+      showBox("webMsg", `Total ${scannedWebVideos.length} videos mil gaye! (${summary})`);
     } catch (e) {
       showBox("webMsg", "Scan Error: " + e.message);
     } finally {
