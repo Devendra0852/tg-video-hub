@@ -13,11 +13,11 @@
     h1, h2, h3 { margin: 0 0 12px; }
     h2 { font-size: 18px; color: #38bdf8; }
     label { display: block; font-size: 13px; color: #cbd5e1; margin: 10px 0 5px; font-weight: 600; }
-    input[type="text"], input[type="password"], input[type="number"] {
+    input[type="text"], input[type="password"], input[type="number"], textarea {
       width: 100%; padding: 10px 12px; border-radius: 8px; border: 1px solid #475569;
       background: #0f172a; color: #fff; font-size: 14px; outline: none;
     }
-    input:focus { border-color: #38bdf8; }
+    input:focus, textarea:focus { border-color: #38bdf8; }
     button {
       padding: 10px 15px; border: none; border-radius: 8px; font-size: 14px;
       font-weight: 600; cursor: pointer; background: #0284c7; color: #fff; margin-right: 6px; margin-top: 8px;
@@ -47,6 +47,8 @@
     .logs { background: #020617; border: 1px solid #334155; border-radius: 8px; padding: 12px; height: 220px; overflow-y: auto; font-family: monospace; font-size: 12px; color: #a7f3d0; white-space: pre-wrap; }
     .fail-item { background: #450a0a; border: 1px solid #991b1b; padding: 10px; border-radius: 8px; margin-top: 8px; font-size: 13px; }
     .ch-item { display: flex; justify-content: space-between; align-items: center; padding: 10px; border-bottom: 1px solid #334155; gap: 10px; }
+    .web-item { display: flex; align-items: flex-start; gap: 10px; padding: 10px; border-bottom: 1px solid #334155; }
+    .web-item-url { font-size: 11px; color: #64748b; word-break: break-all; margin-top: 3px; }
     .badge { display: inline-block; padding: 3px 9px; border-radius: 20px; font-size: 12px; font-weight: 700; background: #334155; }
     .badge.running { background: #065f46; color: #6ee7b7; }
     .badge.paused_on_error { background: #991b1b; color: #fecaca; }
@@ -81,6 +83,7 @@
     <button class="tab-btn" onclick="openTab('extractor', this)">Catalog Extractor</button>
     <button class="tab-btn" onclick="openTab('channels', this)">My Channels</button>
     <button class="tab-btn" onclick="openTab('settings', this)">Settings &amp; Plugins</button>
+    <button class="tab-btn" onclick="openTab('web', this)">Web Extractor</button>
   </div>
 
   <div class="main">
@@ -234,6 +237,96 @@
         <div id="pluginsBox" style="color:#94a3b8;font-size:14px">Loading plugins...</div>
       </div>
     </div>
+
+    <!-- TAB 6: WEB-TO-TELEGRAM DEEP EXTRACTOR -->
+    <div id="tab-web" class="tab-panel">
+      <div class="card">
+        <h2>Web-to-Telegram Deep Video Extractor <span id="webBadge" class="badge">idle</span></h2>
+        <p style="font-size:13px;color:#94a3b8;margin-top:0">
+          HTML, React JS bundles, hidden JSON APIs, Base64 aur Headless Browser network sniffer se bina video play kiye saare videos order mein pakad kar Telegram Target Channel mein upload karein.
+        </p>
+
+        <div class="row">
+          <div>
+            <label>Website Page URL (ya Direct JSON API URL)</label>
+            <input type="text" id="webUrl" placeholder="https://example.com/course-page" />
+          </div>
+          <div>
+            <label>Target Telegram Channel (-100 ID)</label>
+            <input type="text" id="webTarget" placeholder="-100... (My Channels tab se copy karein)" />
+          </div>
+        </div>
+
+        <label>Optional: Extra Backend API / JSON URL (Agar React site kisi alag API se course load karti ho)</label>
+        <input type="text" id="webApiUrl" placeholder="https://api.example.com/v1/courses/123 (Khali chhod sakte hain)" />
+
+        <div class="row">
+          <div>
+            <label>Optional: Browser Cookie (Agar server-side login/lock ho)</label>
+            <input type="text" id="webCookie" placeholder="session_id=abc; token=xyz (Khali chhod sakte hain)" />
+          </div>
+          <div>
+            <label>Optional: Authorization Header</label>
+            <input type="text" id="webAuth" placeholder="Bearer eyJ... (Khali chhod sakte hain)" />
+          </div>
+        </div>
+
+        <div class="row">
+          <div>
+            <label>Gap Delay (Seconds)</label>
+            <input type="number" id="webDelay" value="3" />
+          </div>
+          <div>
+            <div class="check-row" style="margin-top:26px">
+              <input type="checkbox" id="webJsSniff" checked />
+              <label for="webJsSniff" style="margin:0">React / JS Bundle + API Auto-Sniffer (Recommended)</label>
+            </div>
+          </div>
+        </div>
+
+        <div class="check-row">
+          <input type="checkbox" id="webHeadless" />
+          <label for="webHeadless" style="margin:0">Headless Browser Mode (Playwright Chromium Network Sniffer — agar Playwright installed ho)</label>
+        </div>
+        <div class="check-row">
+          <input type="checkbox" id="webStrict" checked />
+          <label for="webStrict" style="margin:0">Strict Order Mode (Fail hone par pehle failed poora kare)</label>
+        </div>
+
+        <div style="margin-top:12px">
+          <button id="webScanBtn" onclick="scanWebPage()">1. Deep Scan Page (Videos Pakdein)</button>
+          <button class="green" id="webStartBtn" onclick="startWebUpload(false)" disabled>2. Upload Selected to Telegram</button>
+          <button class="green" onclick="startWebUpload(true)">Retry Failed / Resume</button>
+          <button class="gray" onclick="pauseWebUpload()">Pause</button>
+        </div>
+        <div id="webMsg" class="msg-box"></div>
+      </div>
+
+      <div class="card" id="webFoundCard" style="display:none">
+        <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px">
+          <h2 style="margin:0">Caught Videos (<span id="webFoundCount">0</span>)</h2>
+          <div>
+            <button class="gray" style="margin:0;padding:6px 10px;font-size:12px" onclick="toggleAllWeb(true)">Select All</button>
+            <button class="gray" style="margin:0;padding:6px 10px;font-size:12px" onclick="toggleAllWeb(false)">Unselect All</button>
+          </div>
+        </div>
+        <div id="webFoundList" style="max-height:300px;overflow-y:auto;margin-top:10px"></div>
+      </div>
+
+      <div class="card">
+        <h2>Web Uploader Live Progress</h2>
+        <div style="font-size:14px;color:#cbd5e1">
+          <b>Uploaded:</b> <span id="webUpCount">0</span> / <span id="webTotalCount">0</span>
+          &nbsp;|&nbsp; <b>Pending:</b> <span id="webPendCount">0</span>
+        </div>
+        <div style="margin-top:8px;font-size:14px">
+          <b>Current:</b> <span id="webCurrent">Idle</span>
+        </div>
+        <div class="progress-bg"><div id="webBar" class="progress-fill"></div></div>
+        <div id="webFailBox" style="margin-top:10px"></div>
+        <div id="webLogs" class="logs" style="margin-top:12px;height:180px">Waiting for web extractor logs...</div>
+      </div>
+    </div>
   </div>
 </div>
 
@@ -241,6 +334,7 @@
   let adminPass = sessionStorage.getItem("tg_admin_pass") || "";
   let pollTimer = null;
   let formHydrated = false;
+  let scannedWebVideos = [];
 
   async function api(url, method = "GET", body = null) {
     const opts = { method, headers: { "X-Admin-Pass": adminPass } };
@@ -280,6 +374,7 @@
     document.getElementById("tab-" + name).classList.add("active");
     if (btn) btn.classList.add("active");
     if (name === "settings") loadPlugins();
+    if (name === "web") refreshWebStatus();
   }
 
   function showApp() {
@@ -290,7 +385,13 @@
       openTab("extractor", extBtn);
     }
     refreshStatus();
-    if (!pollTimer) pollTimer = setInterval(refreshStatus, 3000);
+    refreshWebStatus();
+    if (!pollTimer) {
+      pollTimer = setInterval(() => {
+        refreshStatus();
+        refreshWebStatus();
+      }, 3000);
+    }
   }
 
   async function refreshStatus() {
@@ -309,7 +410,6 @@
       const logEl = document.getElementById("liveLogs");
       logEl.textContent = d.logs.length ? d.logs.join("\n") : "Abhi koi log nahi hai.";
 
-      // Copier Live UI
       const badge = document.getElementById("copierBadge");
       badge.textContent = d.copier.status;
       badge.className = "badge " + d.copier.status;
@@ -335,7 +435,6 @@
         });
       }
 
-      // First load par inputs bhar dein
       if (!formHydrated) {
         formHydrated = true;
         document.getElementById("cpSource").value = d.copier.source_channel || "";
@@ -346,6 +445,10 @@
         document.getElementById("cpStrict").checked = d.copier.strict_order !== false;
         document.getElementById("cpDocs").checked = !!d.copier.include_docs;
 
+        if (d.copier.target_channel && !document.getElementById("webTarget").value) {
+          document.getElementById("webTarget").value = d.copier.target_channel;
+        }
+
         document.getElementById("setSiteName").value = d.settings.site_name || "";
         document.getElementById("setAppUrl").value = d.settings.app_url || location.origin;
         document.getElementById("setPingMin").value = d.settings.ping_interval_minutes || 14;
@@ -354,6 +457,127 @@
         document.getElementById("setMaint").checked = !!d.settings.maintenance_mode;
       }
     } catch (e) {}
+  }
+
+  async function refreshWebStatus() {
+    try {
+      const w = await api("/api/custom/web/status");
+      const badge = document.getElementById("webBadge");
+      badge.textContent = w.status;
+      badge.className = "badge " + w.status;
+      document.getElementById("webUpCount").textContent = w.uploaded_count;
+      document.getElementById("webTotalCount").textContent = w.total_videos;
+      document.getElementById("webPendCount").textContent = w.pending_count;
+      document.getElementById("webCurrent").textContent = w.current.order
+        ? `#${w.current.order} — ${w.current.phase} (${w.current.percent}%) — ${w.current.title}`
+        : w.current.phase;
+      document.getElementById("webBar").style.width = `${w.current.percent || 0}%`;
+
+      const fBox = document.getElementById("webFailBox");
+      fBox.innerHTML = "";
+      (w.failed_queue || []).forEach(item => {
+        const d = document.createElement("div");
+        d.className = "fail-item";
+        d.textContent = `Video #${item.order} (${item.title}) — Error: ${item.error}`;
+        fBox.appendChild(d);
+      });
+
+      const logEl = document.getElementById("webLogs");
+      if (w.logs && w.logs.length) logEl.textContent = w.logs.join("\n");
+    } catch (e) {}
+  }
+
+  async function scanWebPage() {
+    const url = document.getElementById("webUrl").value.trim();
+    if (!url) return showBox("webMsg", "Pehle Webpage URL daalein.");
+    const btn = document.getElementById("webScanBtn");
+    btn.disabled = true;
+    showBox("webMsg", "Deep Scan chal raha hai (HTML + React JS bundles + APIs + Base64)... 10-35 sec rukein...");
+    try {
+      const data = await api("/api/custom/web/scan", "POST", {
+        url,
+        extra_api_url: document.getElementById("webApiUrl").value.trim(),
+        cookie_str: document.getElementById("webCookie").value.trim(),
+        auth_header: document.getElementById("webAuth").value.trim(),
+        js_sniff: document.getElementById("webJsSniff").checked,
+        use_browser: document.getElementById("webHeadless").checked
+      });
+      scannedWebVideos = data.videos || [];
+      const m = data.scan_meta || {};
+      const metaSummary = `[JS Bundles: ${m.js_bundles_scanned || 0} | APIs Probed: ${m.apis_probed || 0}` +
+        (m.browser_used ? ` | Browser APIs: ${m.browser_api_hits || 0}` : "") +
+        (m.browser_note ? ` | ${m.browser_note}` : "") + "]";
+
+      document.getElementById("webFoundCount").textContent = scannedWebVideos.length;
+      const list = document.getElementById("webFoundList");
+      list.innerHTML = "";
+
+      if (!scannedWebVideos.length) {
+        document.getElementById("webFoundCard").style.display = "none";
+        document.getElementById("webStartBtn").disabled = true;
+        showBox("webMsg", `0 videos mile ${metaSummary}. Agar site login ke baad API call karti hai to Cookie/Auth Header ya Extra Backend API URL daal kar try karein.`);
+        return;
+      }
+
+      scannedWebVideos.forEach((v, idx) => {
+        const row = document.createElement("div");
+        row.className = "web-item";
+        row.innerHTML = `
+          <input type="checkbox" class="web-chk" data-idx="${idx}" checked style="margin-top:4px" />
+          <div style="flex:1;min-width:0">
+            <div><b>#${v.order}</b> — <span class="wt"></span> <span class="badge" style="font-size:10px">${v.source_type}</span></div>
+            <div class="web-item-url"></div>
+          </div>
+        `;
+        row.querySelector(".wt").textContent = v.title;
+        row.querySelector(".web-item-url").textContent = v.url;
+        list.appendChild(row);
+      });
+
+      document.getElementById("webFoundCard").style.display = "block";
+      document.getElementById("webStartBtn").disabled = false;
+      showBox("webMsg", `Total ${scannedWebVideos.length} videos mil gaye! ${metaSummary}`);
+    } catch (e) {
+      showBox("webMsg", "Scan Error: " + e.message);
+    } finally {
+      btn.disabled = false;
+    }
+  }
+
+  function toggleAllWeb(checked) {
+    document.querySelectorAll(".web-chk").forEach(el => el.checked = checked);
+  }
+
+  async function startWebUpload(resumeOnly) {
+    try {
+      let selected = [];
+      if (!resumeOnly) {
+        document.querySelectorAll(".web-chk:checked").forEach(el => {
+          const item = scannedWebVideos[Number(el.dataset.idx)];
+          if (item) selected.push(item);
+        });
+      }
+      const res = await api("/api/custom/web/start", "POST", {
+        resume_only: resumeOnly,
+        page_url: document.getElementById("webUrl").value.trim(),
+        target_channel: document.getElementById("webTarget").value.trim(),
+        cookie_str: document.getElementById("webCookie").value.trim(),
+        auth_header: document.getElementById("webAuth").value.trim(),
+        delay_sec: Number(document.getElementById("webDelay").value) || 3,
+        strict_order: document.getElementById("webStrict").checked,
+        videos: selected
+      });
+      showBox("webMsg", res.message);
+      refreshWebStatus();
+    } catch (e) {
+      showBox("webMsg", "Upload Error: " + e.message);
+    }
+  }
+
+  async function pauseWebUpload() {
+    const res = await api("/api/custom/web/pause", "POST");
+    showBox("webMsg", res.message);
+    refreshWebStatus();
   }
 
   async function pingNow() {
@@ -483,7 +707,7 @@
         info.querySelector("b").textContent = p.name;
         info.querySelector("div").textContent = p.description;
         const btn = document.createElement("button");
-        btn.textContent = "Run";
+        btn.textContent = "Check";
         btn.style.margin = "0";
         btn.onclick = async () => {
           const r = await api(p.endpoint, p.method);
