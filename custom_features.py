@@ -3,6 +3,7 @@ import re
 import glob
 import html
 import json
+import time
 import shlex
 import base64
 import asyncio
@@ -35,8 +36,8 @@ REGISTERED_PLUGINS = [
     },
     {
         "id": "web_video_extractor",
-        "name": "Web-to-Telegram Pro Extractor (Classplus ContentId + 10-Path Resolver)",
-        "description": "Classplus contentId signer, 10 CDN thumbnail-to-m3u8 patterns, clean Akamai verifier, Auto Re-Sign uploader aur Raw JSON Inspector.",
+        "name": "Web-to-Telegram Pro Extractor (JWT Inspector + Clean Classplus Signer)",
+        "description": "Live JWT Token Inspector, Clean Classplus jw-signed-url Signer, 10 CDN patterns, Auto Re-Sign uploader aur Raw JSON Inspector.",
         "endpoint": "/api/custom/web/status",
         "method": "GET"
     }
@@ -64,12 +65,12 @@ async def list_plugins(_: bool = Depends(verify_admin)):
 async def quick_check(_: bool = Depends(verify_admin)):
     return {
         "ok": True,
-        "message": "Future Feature System + Classplus Pro Resolver 100% active hai!"
+        "message": "Future Feature System + JWT Inspector Classplus Pro Extractor 100% active hai!"
     }
 
 
 # =========================================================
-# PRO WEB-TO-TELEGRAM EXTRACTOR (CLASSPLUS 2-WAY RESOLVER)
+# PRO WEB-TO-TELEGRAM EXTRACTOR (JWT INSPECTOR + CLEAN SIGNER)
 # =========================================================
 
 CHROME_UA = (
@@ -130,6 +131,61 @@ IGNORED_CURL_HEADERS = {
 SIGNER_ENDPOINT = "https://api.classplusapp.com/cams/uploader/video/jw-signed-url"
 
 
+def _clean_token_str(tok: str) -> str:
+    t = (tok or "").strip().strip("\"'`")
+    if t.lower().startswith("bearer "):
+        t = t[7:].strip()
+    return t
+
+
+def _decode_jwt_payload(token: str) -> dict:
+    t = _clean_token_str(token)
+    parts = t.split(".")
+    if len(parts) != 3:
+        return {}
+    try:
+        b64 = parts[1].replace("-", "+").replace("_", "/")
+        pad = len(b64) % 4
+        if pad:
+            b64 += "=" * (4 - pad)
+        raw = base64.b64decode(b64).decode("utf-8", errors="ignore")
+        obj = json.loads(raw)
+        return obj if isinstance(obj, dict) else {}
+    except Exception:
+        return {}
+
+
+def _inspect_jwt_token(token: str) -> tuple:
+    """
+    Returns: (clean_token, is_jwt, is_expired, diag_text)
+    """
+    clean = _clean_token_str(token)
+    if not clean:
+        return "", False, False, "[TOKEN] Khali hai! Logged-in x-access-token daalein."
+    payload = _decode_jwt_payload(clean)
+    if not payload:
+        return clean, False, False, f"[TOKEN] Non-JWT token (len={len(clean)}). Check karein ki sahi x-access-token hai."
+
+    exp = payload.get("exp")
+    now = int(time.time())
+    is_expired = False
+    exp_txt = "no-exp"
+    if isinstance(exp, (int, float)):
+        diff_min = int((exp - now) / 60)
+        if exp < now:
+            is_expired = True
+            exp_txt = f"EXPIRED ({abs(diff_min)} min pehle)"
+        else:
+            exp_txt = f"ACTIVE ({diff_min} min baki)"
+
+    keys_preview = [k for k in ("id", "userId", "orgId", "orgCode", "role", "type", "isGuest") if k in payload]
+    summary_parts = [f"{k}={payload.get(k)}" for k in keys_preview[:5]]
+    if not summary_parts:
+        summary_parts = [f"keys={list(payload.keys())[:6]}"]
+
+    return clean, True, is_expired, f"[TOKEN CHECK] {exp_txt} | " + ", ".join(summary_parts)
+
+
 def parse_curl_command(raw_curl: str) -> dict:
     txt = (raw_curl or "").strip()
     if not txt:
@@ -166,7 +222,7 @@ def parse_curl_command(raw_curl: str) -> dict:
                     elif kl == "authorization":
                         auth_header = v_clean
                     elif kl in ("x-access-token", "x-auth-token", "access-token"):
-                        x_access_token = v_clean
+                        x_access_token = _clean_token_str(v_clean)
                         if kl != "x-access-token":
                             extra_headers[k_clean] = v_clean
                     elif kl not in IGNORED_CURL_HEADERS and not kl.startswith(":"):
@@ -189,7 +245,7 @@ def parse_curl_command(raw_curl: str) -> dict:
     if not x_access_token:
         tm = re.search(r"x-access-token\s*:\s*([^\r\n\"']+)", txt, re.IGNORECASE)
         if tm:
-            x_access_token = tm.group(1).strip()
+            x_access_token = _clean_token_str(tm.group(1))
 
     return {
         "ok": True,
@@ -215,23 +271,16 @@ def _parse_custom_headers_json(raw_json: str) -> dict:
 
 
 def _auto_find_jwt_token(ls_json: str = "", ss_json: str = "") -> str:
+    # Sirf asli Classplus JWT uthayega (Firebase/CleverTap/Google JWT ko ignore karega)
+    cp_keys = {"orgId", "userId", "studentId", "tutorId", "role", "id"}
     for blob in (ls_json, ss_json):
         if not blob or not blob.strip():
             continue
-        try:
-            obj = json.loads(blob.strip())
-            if isinstance(obj, dict):
-                for k, v in obj.items():
-                    kl = str(k).lower()
-                    if any(w in kl for w in ("token", "access", "auth", "jwt")):
-                        jm = JWT_RE.search(str(v))
-                        if jm:
-                            return jm.group(0)
-        except Exception:
-            pass
-        jm = JWT_RE.search(blob)
-        if jm:
-            return jm.group(0)
+        for jm in JWT_RE.finditer(blob):
+            cand = jm.group(0)
+            payload = _decode_jwt_payload(cand)
+            if payload and (cp_keys.intersection(payload.keys())):
+                return cand
     return ""
 
 
@@ -302,7 +351,30 @@ def _build_headers(
     if auth_header and auth_header.strip():
         headers["Authorization"] = auth_header.strip()
     if x_access_token and x_access_token.strip():
-        headers["x-access-token"] = x_access_token.strip()
+        headers["x-access-token"] = _clean_token_str(x_access_token)
+    return headers
+
+
+def _build_clean_signer_headers(x_access_token: str, custom_headers: dict = None, api_version_override: str = None):
+    api_ver = api_version_override or "28"
+    if not api_version_override and isinstance(custom_headers, dict):
+        for k, v in custom_headers.items():
+            if str(k).lower() == "api-version" and v:
+                api_ver = str(v).strip()
+                break
+    headers = {
+        "x-access-token": _clean_token_str(x_access_token),
+        "api-version": api_ver,
+        "region": "IN",
+        "Accept": "application/json, text/plain, */*",
+        "User-Agent": CHROME_UA,
+        "Origin": "https://web.classplusapp.com",
+        "Referer": "https://web.classplusapp.com/",
+    }
+    if isinstance(custom_headers, dict):
+        for k, v in custom_headers.items():
+            if str(k).lower() in ("device-id", "org-id", "x-org-id") and v:
+                headers[str(k)] = str(v).strip()
     return headers
 
 
@@ -454,7 +526,7 @@ def _walk_json_for_videos(data, add_item, base_url: str, source_tag: str, inheri
 
 
 # =========================================================
-# CLASSPLUS 2-WAY RESOLVER (CONTENT-ID + 10 CDN PATTERNS)
+# CLASSPLUS CLEAN SIGNER & 10-PATH RESOLVER
 # =========================================================
 
 def _derive_manifest_candidates_from_thumb(thumb_url: str):
@@ -524,29 +596,44 @@ def _extract_signed_url_from_json(sj) -> str:
     return ""
 
 
-async def _sign_via_params(hc: httpx.AsyncClient, params: dict):
-    try:
-        sr = await hc.get(SIGNER_ENDPOINT, params=params, timeout=12.0)
-        body_snip = (sr.text or "").strip()[:180]
-        if sr.status_code == 200:
-            try:
-                sj = sr.json()
-                signed = _extract_signed_url_from_json(sj)
-                if signed:
-                    return signed, 200, ""
-                return "", 200, f"No url in JSON: {body_snip}"
-            except Exception:
-                return "", 200, f"Non-JSON: {body_snip}"
-        return "", sr.status_code, body_snip
-    except Exception as e:
-        return "", 0, str(e)[:100]
+async def _sign_via_clean_request(params: dict, x_access_token: str, custom_headers: dict = None):
+    if not x_access_token:
+        return "", 0, "x-access-token khali hai"
+
+    # Try clean headers (bina Cookie/Authorization noise ke) with browser api-version, then api-version=28
+    attempts = [
+        _build_clean_signer_headers(x_access_token, custom_headers),
+        _build_clean_signer_headers(x_access_token, None, api_version_override="28"),
+    ]
+    last_code, last_err = 0, ""
+    for hdrs in attempts:
+        try:
+            async with httpx.AsyncClient(headers=hdrs, follow_redirects=True, timeout=12.0, verify=False) as shc:
+                sr = await shc.get(SIGNER_ENDPOINT, params=params)
+                last_code = sr.status_code
+                body_snip = (sr.text or "").strip()[:180]
+                if sr.status_code == 200:
+                    try:
+                        sj = sr.json()
+                        signed = _extract_signed_url_from_json(sj)
+                        if signed:
+                            return signed, 200, ""
+                        last_err = body_snip
+                        # Agar Bad token nahi hai (e.g. koi aur error), to retry ka fayda nahi
+                        if "bad token" not in body_snip.lower():
+                            return "", 200, last_err
+                    except Exception:
+                        return "", 200, f"Non-JSON: {body_snip}"
+                else:
+                    last_err = body_snip
+                    if sr.status_code not in (401, 403):
+                        return "", sr.status_code, last_err
+        except Exception as e:
+            last_err = str(e)[:100]
+    return "", last_code, last_err
 
 
 async def _verify_hls_playable(stream_url: str) -> tuple:
-    """
-    Akamai/Media-CDN par bina Origin ke aur Referer ke saath dono try karta hai.
-    Returns: (is_playable, http_status, used_referer)
-    """
     last_code = 0
     for use_ref in (False, True):
         try:
@@ -568,15 +655,11 @@ async def _verify_hls_playable(stream_url: str) -> tuple:
     return False, last_code, False
 
 
-async def _resolve_video_smart(hc: httpx.AsyncClient, v: dict, meta: dict, cached_recipe: dict, log_diag: bool = False):
-    """
-    Returns: (playable_url, raw_unsigned_url, sign_mode, status_note)
-    """
-    # 1. Agar API ne seedha raw_url diya ho
+async def _resolve_video_smart(v: dict, meta: dict, cached_recipe: dict, x_access_token: str, custom_headers: dict, log_diag: bool = False):
     if v["raw_url"]:
         if any(k in v["raw_url"] for k in ("Signature=", "Policy=", "hdnts=", "token=")):
             return v["raw_url"], v["raw_url"], "DIRECT", "UNLOCKED (Direct Signed API URL)"
-        signed, code, err = await _sign_via_params(hc, {"url": v["raw_url"]})
+        signed, code, err = await _sign_via_clean_request({"url": v["raw_url"]}, x_access_token, custom_headers)
         if signed:
             meta["signed_urls_resolved"] += 1
             return signed, v["raw_url"], "URL", "UNLOCKED (Direct API URL + signed)"
@@ -585,87 +668,64 @@ async def _resolve_video_smart(hc: httpx.AsyncClient, v: dict, meta: dict, cache
     if v["is_drm"]:
         return "", "", "", "DRM Protected (Widevine encrypted)"
 
-    # 2. Fast path: agar pehle video par working recipe mil chuki hai
-    if cached_recipe.get("mode") == "CONTENT_ID" and v.get("item_id"):
-        params = {"contentId": v["item_id"]}
-        if v.get("course_id"):
-            params["courseId"] = v["course_id"]
-        signed, code, err = await _sign_via_params(hc, params)
-        if signed:
-            meta["signed_urls_resolved"] += 1
-            return signed, str(v["item_id"]), "CONTENT_ID", "UNLOCKED via contentId"
-        return "", "", "", f"contentId sign fail ({code}: {err[:60]})"
-
+    # Fast path agar working recipe pehle video par mil chuki hai
     if cached_recipe.get("mode") == "THUMB_PATTERN" and v["thumb_url"]:
         cand_url = _apply_pattern_to_thumb(v["thumb_url"], cached_recipe["pattern"])
         if not cand_url:
             return "", "", "", "Thumbnail parse fail"
         if cached_recipe.get("direct"):
             return cand_url, cand_url, "DIRECT", f"UNLOCKED via Thumbnail ({cached_recipe['pattern']} direct)"
-        signed, code, err = await _sign_via_params(hc, {"url": cand_url})
+        signed, code, err = await _sign_via_clean_request({"url": cand_url}, x_access_token, custom_headers)
         if signed:
             meta["signed_urls_resolved"] += 1
             return signed, cand_url, "URL", f"UNLOCKED via Thumbnail ({cached_recipe['pattern']} + signed)"
-        return "", "", "", f"Sign fail ({code}: {err[:60]})"
+        return "", "", "", f"Sign fail ({code}: {err[:70]})"
 
-    # 3. Discovery path (pehle video par exact working method dhundhna)
+    # Discovery path
+    candidates = _derive_manifest_candidates_from_thumb(v["thumb_url"])
     diag_notes = []
+    bad_token_hit = False
 
-    # Step 3A: Direct contentId signing try karein
-    if v.get("item_id"):
-        for params_try in (
-            {"contentId": v["item_id"]},
-            {"contentId": v["item_id"], "courseId": v.get("course_id") or ""},
-        ):
-            clean_p = {k: val for k, val in params_try.items() if val}
-            signed, code, err = await _sign_via_params(hc, clean_p)
+    for pname, cand_url in candidates:
+        if not bad_token_hit and x_access_token:
+            signed, code, err = await _sign_via_clean_request({"url": cand_url}, x_access_token, custom_headers)
             if signed:
                 ok, vcode, _ = await _verify_hls_playable(signed)
                 if log_diag and len(meta["sniffed_apis"]) < 35:
-                    meta["sniffed_apis"].append(f"[SIGN 200 | CDN {vcode}] contentId={v['item_id']} -> {signed[:95]}")
+                    meta["sniffed_apis"].append(f"[SIGN 200 | CDN {vcode}] {pname} -> {signed[:90]}")
                 if ok:
-                    cached_recipe["mode"] = "CONTENT_ID"
+                    cached_recipe["mode"] = "THUMB_PATTERN"
+                    cached_recipe["pattern"] = pname
+                    cached_recipe["direct"] = False
                     meta["signed_urls_resolved"] += 1
-                    return signed, str(v["item_id"]), "CONTENT_ID", "UNLOCKED via contentId + CDN 200"
-                diag_notes.append(f"contentId CDN={vcode}")
+                    return signed, cand_url, "URL", f"UNLOCKED via {pname} (CDN 200)"
+                diag_notes.append(f"{pname}:CDN={vcode}")
             else:
                 if log_diag and len(meta["sniffed_apis"]) < 35:
-                    meta["sniffed_apis"].append(f"[SIGN {code}] contentId={v['item_id']} -> {err[:95]}")
-                diag_notes.append(f"contentId={code}")
+                    meta["sniffed_apis"].append(f"[SIGN {code}] {pname} -> {err[:100]}")
+                if "bad token" in (err or "").lower():
+                    bad_token_hit = True
+                    diag_notes.append("BAD TOKEN: Classplus signer ne x-access-token reject kiya (Fresh OTP-logged-in token chahiye)")
+                else:
+                    diag_notes.append(f"{pname}:{code}")
 
-    # Step 3B: Thumbnail se 10 CDN patterns try karein
-    candidates = _derive_manifest_candidates_from_thumb(v["thumb_url"])
-    for pname, cand_url in candidates:
-        signed, code, err = await _sign_via_params(hc, {"url": cand_url})
-        if signed:
-            ok, vcode, _ = await _verify_hls_playable(signed)
-            if log_diag and len(meta["sniffed_apis"]) < 35:
-                meta["sniffed_apis"].append(f"[SIGN 200 | CDN {vcode}] {pname} -> {signed[:90]}")
-            if ok:
+        # Direct unsigned check sirf pehle 3 patterns par (fast)
+        if pname in ("same_master", "same_index", "mediacdn_master"):
+            ok_d, dcode, _ = await _verify_hls_playable(cand_url)
+            if ok_d:
                 cached_recipe["mode"] = "THUMB_PATTERN"
                 cached_recipe["pattern"] = pname
-                cached_recipe["direct"] = False
-                meta["signed_urls_resolved"] += 1
-                return signed, cand_url, "URL", f"UNLOCKED via {pname} (CDN 200)"
-            diag_notes.append(f"{pname}:CDN={vcode}")
-        else:
-            if log_diag and len(meta["sniffed_apis"]) < 35:
-                meta["sniffed_apis"].append(f"[SIGN {code}] {pname} -> {err[:90]}")
-            diag_notes.append(f"{pname}:SIGN={code}")
+                cached_recipe["direct"] = True
+                return cand_url, cand_url, "DIRECT", f"UNLOCKED via {pname} (Direct 200)"
 
-        # Direct unsigned check (bina sign ke)
-        ok_d, dcode, _ = await _verify_hls_playable(cand_url)
-        if ok_d:
-            cached_recipe["mode"] = "THUMB_PATTERN"
-            cached_recipe["pattern"] = pname
-            cached_recipe["direct"] = True
-            return cand_url, cand_url, "DIRECT", f"UNLOCKED via {pname} (Direct 200)"
+        if bad_token_hit and pname == "same_playlist":
+            break
 
-    summary_err = ", ".join(diag_notes[:5]) or "No working stream found"
-    return "", "", "", f"SERVER LOCKED ({summary_err})"
+    summary_err = " | ".join(diag_notes[:3]) or "No working stream found"
+    return "", "", "", f"LOCKED ({summary_err})"
 
 
-async def _parse_classplus_course_content(hc: httpx.AsyncClient, j_obj: dict, folder_prefix: str, cur_url: str, add_item, meta: dict, cached_recipe: dict):
+async def _parse_classplus_course_content(j_obj: dict, folder_prefix: str, cur_url: str, add_item, meta: dict, cached_recipe: dict, x_access_token: str, custom_headers: dict):
     data_node = j_obj.get("data") if isinstance(j_obj, dict) else None
     items = None
     if isinstance(data_node, dict) and isinstance(data_node.get("courseContent"), list):
@@ -734,17 +794,15 @@ async def _parse_classplus_course_content(hc: httpx.AsyncClient, j_obj: dict, fo
     if not videos_to_resolve:
         return subfolders
 
-    # Step A: Pehle video par discovery run karein (full diagnostic ke saath)
     if not cached_recipe.get("mode") and not cached_recipe.get("failed_discovery"):
         for v in videos_to_resolve:
-            if not v["raw_url"] and not v["is_drm"] and (v["thumb_url"] or v["item_id"]):
-                res = await _resolve_video_smart(hc, v, meta, cached_recipe, log_diag=True)
+            if not v["raw_url"] and not v["is_drm"] and v["thumb_url"]:
+                res = await _resolve_video_smart(v, meta, cached_recipe, x_access_token, custom_headers, log_diag=True)
                 v["_pre_resolved"] = res
                 if not res[0]:
                     cached_recipe["failed_discovery"] = res[3]
                 break
 
-    # Step B: Baaki videos ko parallel resolve karein (exact order mein)
     sem = asyncio.Semaphore(6)
 
     async def resolve_one(v):
@@ -752,7 +810,7 @@ async def _parse_classplus_course_content(hc: httpx.AsyncClient, j_obj: dict, fo
             return v, v["_pre_resolved"]
         async with sem:
             if v["raw_url"] or cached_recipe.get("mode"):
-                return v, await _resolve_video_smart(hc, v, meta, cached_recipe, log_diag=False)
+                return v, await _resolve_video_smart(v, meta, cached_recipe, x_access_token, custom_headers, log_diag=False)
             return v, ("", "", "", cached_recipe.get("failed_discovery") or "SERVER LOCKED")
 
     resolved_list = await asyncio.gather(*(resolve_one(v) for v in videos_to_resolve))
@@ -819,7 +877,7 @@ def _replace_query_param(url: str, key: str, value: str) -> str:
     return urlunparse(parsed._replace(query=new_query))
 
 
-async def _crawl_api_with_subfolders(hc: httpx.AsyncClient, start_api_url: str, add_item, meta: dict, crawl_folders: bool = True):
+async def _crawl_api_with_subfolders(hc: httpx.AsyncClient, start_api_url: str, add_item, meta: dict, x_access_token: str, custom_headers: dict, crawl_folders: bool = True):
     visited_urls = set()
     queue = deque([(start_api_url, "")])
     max_calls = 40 if crawl_folders else 1
@@ -848,7 +906,7 @@ async def _crawl_api_with_subfolders(hc: httpx.AsyncClient, start_api_url: str, 
             if txt.lstrip().startswith(("{", "[")):
                 j = json.loads(txt)
 
-                cp_folders = await _parse_classplus_course_content(hc, j, folder_prefix, cur_url, add_item, meta, cached_recipe)
+                cp_folders = await _parse_classplus_course_content(j, folder_prefix, cur_url, add_item, meta, cached_recipe, x_access_token, custom_headers)
 
                 if not cp_folders and not meta["course_items"]:
                     _walk_json_for_videos(j, add_item, cur_url, "custom_api", inherited_title=folder_prefix)
@@ -1241,11 +1299,14 @@ async def deep_scan_webpage(
     custom_headers = _parse_custom_headers_json(custom_headers_json)
     auto_jwt_note = ""
 
+    x_access_token = _clean_token_str(x_access_token)
     if not x_access_token:
         detected_jwt = _auto_find_jwt_token(local_storage_json, session_storage_json)
         if detected_jwt:
             x_access_token = detected_jwt
-            auto_jwt_note = "Storage se JWT token auto-extract hua."
+            auto_jwt_note = "Storage se Classplus JWT auto-extract hua."
+
+    x_access_token, _, _, token_diag = _inspect_jwt_token(x_access_token)
 
     headers = _build_headers(page_url, cookie_str, auth_header, x_access_token, custom_headers)
     seen = set()
@@ -1263,7 +1324,7 @@ async def deep_scan_webpage(
         "token_active": bool(x_access_token),
         "login_note": auto_jwt_note,
         "browser_note": "",
-        "sniffed_apis": [],
+        "sniffed_apis": [token_diag],
         "course_items": [],
         "raw_json_sample": ""
     }
@@ -1290,7 +1351,7 @@ async def deep_scan_webpage(
     try:
         async with httpx.AsyncClient(headers=headers, follow_redirects=True, timeout=25.0, verify=False) as hc:
             if extra_api_url and extra_api_url.startswith(("http://", "https://")):
-                await _crawl_api_with_subfolders(hc, extra_api_url, add_item, meta, crawl_folders=crawl_folders)
+                await _crawl_api_with_subfolders(hc, extra_api_url, add_item, meta, x_access_token, custom_headers, crawl_folders=crawl_folders)
                 if extra_api_url.strip() == page_url.strip():
                     crawled_primary_api = True
 
@@ -1300,7 +1361,7 @@ async def deep_scan_webpage(
                 raw_text = res.text or ""
 
                 if "json" in ct or raw_text.lstrip().startswith(("{", "[")):
-                    await _crawl_api_with_subfolders(hc, page_url, add_item, meta, crawl_folders=crawl_folders)
+                    await _crawl_api_with_subfolders(hc, page_url, add_item, meta, x_access_token, custom_headers, crawl_folders=crawl_folders)
                     crawled_primary_api = True
                 else:
                     soup = BeautifulSoup(raw_text, "html.parser")
@@ -1447,22 +1508,11 @@ class WebToTelegramEngine:
     async def _get_fresh_download_url(self, video_item: dict) -> str:
         raw_ref = (video_item.get("raw_url") or "").strip()
         sign_mode = (video_item.get("sign_mode") or "").strip()
-        if raw_ref and sign_mode in ("URL", "CONTENT_ID") and self.x_access_token:
-            api_headers = _build_headers(
-                "https://api.classplusapp.com/",
-                self.cookie_str,
-                self.auth_header,
-                self.x_access_token,
-                self.custom_headers
-            )
-            params = {"url": raw_ref} if sign_mode == "URL" else {"contentId": raw_ref}
-            if sign_mode == "CONTENT_ID" and video_item.get("course_id"):
-                params["courseId"] = video_item["course_id"]
+        if raw_ref and sign_mode == "URL" and self.x_access_token:
             try:
-                async with httpx.AsyncClient(headers=api_headers, follow_redirects=True, timeout=15.0, verify=False) as hc:
-                    signed, _, _ = await _sign_via_params(hc, params)
-                    if signed:
-                        return signed
+                signed, _, _ = await _sign_via_clean_request({"url": raw_ref}, self.x_access_token, self.custom_headers)
+                if signed:
+                    return signed
             except Exception:
                 pass
         return video_item["url"]
@@ -1558,7 +1608,7 @@ class WebToTelegramEngine:
             self.page_url = (config.get("page_url") or "").strip()
             self.cookie_str = (config.get("cookie_str") or "").strip()
             self.auth_header = (config.get("auth_header") or "").strip()
-            self.x_access_token = (config.get("x_access_token") or "").strip()
+            self.x_access_token = _clean_token_str(config.get("x_access_token") or "")
             self.custom_headers = _parse_custom_headers_json(config.get("custom_headers_json") or "")
             self.delay_sec = max(1, int(config.get("delay_sec", 3)))
             self.strict_order = bool(config.get("strict_order", True))
