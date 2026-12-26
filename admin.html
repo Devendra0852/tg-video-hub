@@ -27,6 +27,8 @@
     button.green:hover { background: #059669; }
     button.purple { background: #7c3aed; }
     button.purple:hover { background: #6d28d9; }
+    button.amber { background: #d97706; }
+    button.amber:hover { background: #b45309; }
     button.red { background: #dc2626; }
     button.red:hover { background: #b91c1c; }
     button.gray { background: #475569; }
@@ -46,6 +48,8 @@
     .check-row { display: flex; align-items: center; gap: 8px; margin-top: 10px; font-size: 14px; }
     .sub-box { background: #0f172a; border: 1px solid #334155; border-radius: 10px; padding: 14px; margin-top: 12px; }
     .curl-box { background: #171230; border: 1px solid #5b21b6; border-radius: 10px; padding: 14px; margin-top: 12px; }
+    .demo-box { background: #0b2220; border: 1px solid #0d9488; border-radius: 10px; padding: 14px; margin-top: 12px; }
+    .bulk-box { background: #1f1709; border: 1px solid #b45309; border-radius: 10px; padding: 14px; margin-top: 12px; }
     .progress-bg { width: 100%; height: 14px; background: #0f172a; border-radius: 8px; overflow: hidden; margin-top: 8px; border: 1px solid #334155; }
     .progress-fill { height: 100%; background: #10b981; width: 0%; transition: width 0.3s; }
     .logs { background: #020617; border: 1px solid #334155; border-radius: 8px; padding: 12px; height: 220px; overflow-y: auto; font-family: monospace; font-size: 12px; color: #a7f3d0; white-space: pre-wrap; word-break: break-word; }
@@ -244,29 +248,42 @@
       </div>
     </div>
 
-    <!-- TAB 6: PRO WEB-TO-TELEGRAM DEEP EXTRACTOR -->
+    <!-- TAB 6: UNIVERSAL PRO WEB-TO-TELEGRAM EXTRACTOR -->
     <div id="tab-web" class="tab-panel">
       <div class="card">
-        <h2>Web-to-Telegram Pro Extractor (Classplus Resolver + cURL) <span id="webBadge" class="badge">idle</span></h2>
+        <h2>Universal Web-to-Telegram Pro Extractor <span id="webBadge" class="badge">idle</span></h2>
         <p style="font-size:13px;color:#94a3b8;margin-top:0">
-          Direct <code>x-access-token</code>, 1-Click cURL Auto-Fill (no 304 cache), Classplus Subfolder Crawler + Signed URL Resolver, aur Raw JSON Inspector.
+          Demo Video Blueprint Cloner, 1-Click cURL Auto-Fill, Multi-LMS Subfolder Crawler, 30+ Video Platforms aur Direct Bulk Link Uploader.
         </p>
 
         <div class="curl-box">
           <div style="font-size:13px;font-weight:700;color:#c4b5fd;margin-bottom:4px">
-            ⚡ 1-Click cURL Auto-Importer (304 cache headers khud hatata hai)
+            Step A (Course List): 1-Click Course API cURL Auto-Importer
           </div>
           <div style="font-size:12px;color:#cbd5e1;margin-bottom:8px">
-            DevTools (F12) → Network → Fetch/XHR mein <code>content/get</code> API par Right-Click → <b>Copy → Copy as cURL (bash)</b> karein aur yahan paste karke button dabayein.
+            DevTools (F12) → Network → Fetch/XHR mein course/content list API (e.g. <code>get?courseId=...</code>) par Right-Click → <b>Copy as cURL (bash)</b> paste karein.
           </div>
-          <textarea id="webCurlInput" rows="2" placeholder="curl 'https://api.classplusapp.com/v2/course/content/get?courseId=...' -H 'x-access-token: eyJ...'"></textarea>
+          <textarea id="webCurlInput" rows="2" placeholder="curl 'https://api.example.com/v2/course/content/get?...' -H 'x-access-token: eyJ...'"></textarea>
           <button class="purple" onclick="parseCurlFill()">Auto-Fill Form from cURL</button>
+        </div>
+
+        <div class="demo-box">
+          <div style="font-size:13px;font-weight:700;color:#5eead4;margin-bottom:4px">
+            Step B (Demo Blueprint Cloner — Optional): 1 Demo Video se Baaki Videos Unlock Try Karein
+          </div>
+          <div style="font-size:12px;color:#cbd5e1;margin-bottom:6px">
+            Course ka koi <b>1 unlocked demo video</b> 2 second play karein. Network tab se uski signing API (<code>signed</code>/<code>cams</code>/<code>stream</code>) ka cURL aur/ya playable <code>.m3u8</code>/<code>.mp4</code> link niche paste kar dein.
+          </div>
+          <label style="margin-top:6px">Demo Video Signer API cURL (Copy as cURL bash — Optional)</label>
+          <textarea id="webDemoCurl" rows="2" placeholder="curl 'https://api.../jw-signed-url?url=...' -H 'x-access-token: ...'"></textarea>
+          <label>Demo Video Playable Stream URL (.m3u8 / .mp4 / .mpd — Optional)</label>
+          <input type="text" id="webDemoStream" placeholder="https://akamai-cdn.../master.m3u8?hdnts=..." />
         </div>
 
         <div class="row" style="margin-top:10px">
           <div>
-            <label>Course / Video Page URL (ya API URL)</label>
-            <input type="text" id="webUrl" placeholder="https://web.classplusapp.com/store/course/..." />
+            <label>Course / Video Page URL (Kisi bhi site ka URL ya API URL)</label>
+            <input type="text" id="webUrl" placeholder="https://example.com/course/..." />
           </div>
           <div>
             <label>Target Telegram Channel (-100 ID)</label>
@@ -275,7 +292,7 @@
         </div>
 
         <label>Extra Backend API / JSON URL (cURL se auto-fill hota hai)</label>
-        <input type="text" id="webApiUrl" placeholder="https://api.classplusapp.com/v2/course/content/get?courseId=..." />
+        <input type="text" id="webApiUrl" placeholder="https://api.example.com/v2/course/content/get?..." />
 
         <div class="sub-box">
           <div style="font-size:13px;font-weight:700;color:#38bdf8;margin-bottom:6px">
@@ -335,6 +352,17 @@
           </div>
         </div>
 
+        <div class="bulk-box">
+          <div style="font-size:13px;font-weight:700;color:#fbbf24;margin-bottom:4px">
+            Universal Direct Bulk Importer (Kisi bhi site ya HLS extension ke links direct Telegram bhejein)
+          </div>
+          <div style="font-size:12px;color:#cbd5e1;margin-bottom:6px">
+            Har line mein ek link daalein — ya <code>Video Title | https://link.m3u8</code> format mein paste karke button dabayein.
+          </div>
+          <textarea id="webBulkText" rows="3" placeholder="Lecture 01 Intro | https://cdn.site.com/vid1/master.m3u8&#10;Lecture 02 Basics | https://cdn.site.com/vid2/video.mp4"></textarea>
+          <button class="amber" onclick="loadBulkLinks()">Load Bulk Links into Queue</button>
+        </div>
+
         <div class="row" style="margin-top:8px">
           <div>
             <label>Gap Delay (Seconds)</label>
@@ -343,7 +371,7 @@
           <div>
             <div class="check-row" style="margin-top:28px">
               <input type="checkbox" id="webCrawlFolders" checked />
-              <label for="webCrawlFolders" style="margin:0">Auto-Crawl All Nested Subfolders (40 folders tak)</label>
+              <label for="webCrawlFolders" style="margin:0">Auto-Crawl All Nested Subfolders (Multi-LMS, 40 folders tak)</label>
             </div>
           </div>
         </div>
@@ -354,7 +382,7 @@
         </div>
         <div class="check-row">
           <input type="checkbox" id="webHeadless" />
-          <label for="webHeadless" style="margin:0">Headless Browser Mode (cURL/API use karte waqt OFF rakhein; non-API sites ke liye ON karein)</label>
+          <label for="webHeadless" style="margin:0">Headless Browser Mode (Non-API React/JS websites ke liye ON karein; cURL/API mein OFF rakhein)</label>
         </div>
         <div class="check-row">
           <input type="checkbox" id="webBypassLock" checked />
@@ -370,7 +398,7 @@
         </div>
 
         <div style="margin-top:14px">
-          <button id="webScanBtn" onclick="scanWebPage()">1. Deep Scan Page (Classplus + Crawler)</button>
+          <button id="webScanBtn" onclick="scanWebPage()">1. Deep Scan Page (Demo Cloner + Crawler)</button>
           <button class="green" id="webStartBtn" onclick="startWebUpload(false)" disabled>2. Upload Selected to Telegram</button>
           <button class="green" onclick="startWebUpload(true)">Retry Failed / Resume</button>
           <button class="gray" onclick="pauseWebUpload()">Pause</button>
@@ -380,10 +408,9 @@
 
       <div class="card" id="webApisCard" style="display:none">
         <h2>Sniffed Backend APIs (Diagnostic)</h2>
-        <div id="webApisList" class="logs" style="height:120px"></div>
+        <div id="webApisList" class="logs" style="height:130px"></div>
       </div>
 
-      <!-- NEW: COURSE ITEMS & RAW JSON INSPECTOR -->
       <div class="card" id="webInspectCard" style="display:none">
         <h2>Course Content Inspector (Unlocked vs Server-Locked)</h2>
         <div id="webItemsList" style="max-height:240px;overflow-y:auto;margin-bottom:12px"></div>
@@ -581,6 +608,66 @@
     } catch (e) {}
   }
 
+  function renderCaughtVideos(videos) {
+    scannedWebVideos = videos || [];
+    document.getElementById("webFoundCount").textContent = scannedWebVideos.length;
+    const list = document.getElementById("webFoundList");
+    list.innerHTML = "";
+
+    if (!scannedWebVideos.length) {
+      document.getElementById("webFoundCard").style.display = "none";
+      document.getElementById("webStartBtn").disabled = true;
+      return;
+    }
+
+    scannedWebVideos.forEach((v, idx) => {
+      const row = document.createElement("div");
+      row.className = "web-item";
+      row.innerHTML = `
+        <input type="checkbox" class="web-chk" data-idx="${idx}" checked style="margin-top:4px" />
+        <div style="flex:1;min-width:0">
+          <div><b>#${v.order}</b> — <span class="wt"></span> <span class="badge" style="font-size:10px">${v.source_type}</span></div>
+          <div class="web-item-url"></div>
+        </div>
+      `;
+      row.querySelector(".wt").textContent = v.title;
+      row.querySelector(".web-item-url").textContent = v.url;
+      list.appendChild(row);
+    });
+
+    document.getElementById("webFoundCard").style.display = "block";
+    document.getElementById("webStartBtn").disabled = false;
+  }
+
+  function loadBulkLinks() {
+    const raw = document.getElementById("webBulkText").value.trim();
+    if (!raw) return showBox("webMsg", "Pehle Bulk Links box mein kam se kam 1 video URL paste karein.");
+    const lines = raw.split(/\r?\n/).map(l => l.trim()).filter(Boolean);
+    const items = [];
+    lines.forEach(line => {
+      let title = "";
+      let url = "";
+      if (line.includes("|")) {
+        const parts = line.split("|");
+        title = parts[0].trim();
+        url = parts.slice(1).join("|").trim();
+      } else {
+        url = line;
+      }
+      if (url.startsWith("http://") || url.startsWith("https://")) {
+        items.push({
+          order: items.length + 1,
+          title: title || `Video #${items.length + 1}`,
+          url,
+          source_type: "bulk_import"
+        });
+      }
+    });
+    if (!items.length) return showBox("webMsg", "Koi valid http/https URL nahi mila.");
+    renderCaughtVideos(items);
+    showBox("webMsg", `${items.length} bulk links queue mein load ho gaye! Ab Target Channel check karke '2. Upload Selected to Telegram' dabayein.`);
+  }
+
   async function parseCurlFill() {
     const raw = document.getElementById("webCurlInput").value.trim();
     if (!raw) return showBox("webMsg", "Pehle Copy as cURL wala text paste karein.");
@@ -589,7 +676,6 @@
       if (res.api_url) {
         document.getElementById("webApiUrl").value = res.api_url;
         document.getElementById("webUrl").value = res.api_url;
-        // Direct API URL milte hi Headless Browser OFF kar dein taaki fast scan ho aur crash na ho
         document.getElementById("webHeadless").checked = false;
       }
       if (res.x_access_token) document.getElementById("webXToken").value = res.x_access_token;
@@ -604,7 +690,7 @@
       if (res.cookie_str) filled.push("Cookie");
       if (res.custom_headers_json) filled.push(`Headers (${Object.keys(res.custom_headers || {}).length})`);
 
-      showBox("webMsg", `Auto-Fill Done (304 cache headers saaf ho gaye)! Pakda gaya: ${filled.join(", ")}. Ab '1. Deep Scan Page' dabayein!`);
+      showBox("webMsg", `Auto-Fill Done! Pakda gaya: ${filled.join(", ")}. Ab chaho to Demo Blueprint daalo aur '1. Deep Scan Page' dabao!`);
     } catch (e) {
       showBox("webMsg", "cURL Error: " + e.message);
     }
@@ -621,13 +707,15 @@
     if (!url) return showBox("webMsg", "Course Page URL ya Extra API URL daalein.");
     const btn = document.getElementById("webScanBtn");
     btn.disabled = true;
-    showBox("webMsg", "Deep Scan + Classplus Subfolder Crawler + Signed URL Resolver chal raha hai...");
+    showBox("webMsg", "Deep Scan + Demo Blueprint Cloner + Multi-LMS Crawler chal raha hai...");
     try {
       const data = await api("/api/custom/web/scan", "POST", {
         url,
         extra_api_url: document.getElementById("webApiUrl").value.trim(),
         x_access_token: document.getElementById("webXToken").value.trim(),
         custom_headers_json: document.getElementById("webCustomHeaders").value.trim(),
+        demo_signer_curl: document.getElementById("webDemoCurl").value.trim(),
+        demo_stream_url: document.getElementById("webDemoStream").value.trim(),
         login_url: document.getElementById("webLoginUrl").value.trim(),
         login_email: document.getElementById("webLoginEmail").value.trim(),
         login_password: document.getElementById("webLoginPass").value.trim(),
@@ -641,10 +729,9 @@
         bypass_client_lock: document.getElementById("webBypassLock").checked,
         auto_click_videos: document.getElementById("webAutoClick").checked
       });
-      scannedWebVideos = data.videos || [];
+      const vids = data.videos || [];
       const m = data.scan_meta || {};
 
-      // Sniffed APIs
       const apiCard = document.getElementById("webApisCard");
       const apiList = document.getElementById("webApisList");
       if (m.sniffed_apis && m.sniffed_apis.length) {
@@ -654,7 +741,6 @@
         apiCard.style.display = "none";
       }
 
-      // Course Items & Raw JSON Inspector
       const inspCard = document.getElementById("webInspectCard");
       const itemsList = document.getElementById("webItemsList");
       const rawBox = document.getElementById("webRawJson");
@@ -685,42 +771,21 @@
 
       const summary = [
         `Token: ${m.token_active ? "ON" : "OFF"}`,
+        m.demo_note || "",
         `APIs: ${(m.apis_probed || 0) + (m.browser_api_hits || 0)}`,
         `Subfolders: ${m.folders_crawled || 0}`,
-        m.signed_urls_resolved ? `Signed URLs: ${m.signed_urls_resolved}` : "",
-        m.server_locked_videos ? `Server-Locked Videos: ${m.server_locked_videos}` : "",
+        m.signed_urls_resolved ? `Signed: ${m.signed_urls_resolved}` : "",
+        m.server_locked_videos ? `Locked: ${m.server_locked_videos}` : "",
         m.browser_note || ""
       ].filter(Boolean).join(" | ");
 
-      document.getElementById("webFoundCount").textContent = scannedWebVideos.length;
-      const list = document.getElementById("webFoundList");
-      list.innerHTML = "";
+      renderCaughtVideos(vids);
 
-      if (!scannedWebVideos.length) {
-        document.getElementById("webFoundCard").style.display = "none";
-        document.getElementById("webStartBtn").disabled = true;
-        showBox("webMsg", `0 playable videos mile (${summary}). Niche 'Course Content Inspector' aur 'Raw API JSON Preview' dekhein.`);
-        return;
+      if (!vids.length) {
+        showBox("webMsg", `0 playable videos mile (${summary}). Niche 'Sniffed Backend APIs' aur 'Course Content Inspector' dekhein.`);
+      } else {
+        showBox("webMsg", `Total ${vids.length} playable videos mil gaye! (${summary})`);
       }
-
-      scannedWebVideos.forEach((v, idx) => {
-        const row = document.createElement("div");
-        row.className = "web-item";
-        row.innerHTML = `
-          <input type="checkbox" class="web-chk" data-idx="${idx}" checked style="margin-top:4px" />
-          <div style="flex:1;min-width:0">
-            <div><b>#${v.order}</b> — <span class="wt"></span> <span class="badge" style="font-size:10px">${v.source_type}</span></div>
-            <div class="web-item-url"></div>
-          </div>
-        `;
-        row.querySelector(".wt").textContent = v.title;
-        row.querySelector(".web-item-url").textContent = v.url;
-        list.appendChild(row);
-      });
-
-      document.getElementById("webFoundCard").style.display = "block";
-      document.getElementById("webStartBtn").disabled = false;
-      showBox("webMsg", `Total ${scannedWebVideos.length} playable videos mil gaye! (${summary})`);
     } catch (e) {
       showBox("webMsg", "Scan Error: " + e.message);
     } finally {
@@ -760,6 +825,7 @@
         target_channel: document.getElementById("webTarget").value.trim(),
         x_access_token: document.getElementById("webXToken").value.trim(),
         custom_headers_json: document.getElementById("webCustomHeaders").value.trim(),
+        demo_signer_curl: document.getElementById("webDemoCurl").value.trim(),
         cookie_str: document.getElementById("webCookie").value.trim(),
         auth_header: document.getElementById("webAuth").value.trim(),
         delay_sec: Number(document.getElementById("webDelay").value) || 3,
