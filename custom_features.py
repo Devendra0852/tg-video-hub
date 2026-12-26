@@ -3,10 +3,12 @@ import re
 import glob
 import html
 import json
+import shlex
 import base64
 import asyncio
 import datetime
-from urllib.parse import urljoin, urlparse
+from collections import deque
+from urllib.parse import urljoin, urlparse, parse_qs, urlencode, urlunparse
 import httpx
 from bs4 import BeautifulSoup
 import yt_dlp
@@ -31,8 +33,8 @@ REGISTERED_PLUGINS = [
     },
     {
         "id": "web_video_extractor",
-        "name": "Web-to-Telegram Deep Extractor (Login + Lock Bypass + Auto-Click)",
-        "description": "Auto-Login, LocalStorage token, Client-Side Lock Bypass aur Headless Browser sniffer se videos pakad kar Telegram mein upload karein.",
+        "name": "Web-to-Telegram Pro Extractor (x-access-token + cURL + Subfolder Crawler)",
+        "description": "x-access-token, 1-Click cURL Parser, Custom Headers, Subfolder Crawler, Login + Lock Bypass aur Headless Browser sniffer.",
         "endpoint": "/api/custom/web/status",
         "method": "GET"
     }
@@ -60,12 +62,12 @@ async def list_plugins(_: bool = Depends(verify_admin)):
 async def quick_check(_: bool = Depends(verify_admin)):
     return {
         "ok": True,
-        "message": "Future Feature System + Login/Lock-Bypass Web Extractor 100% active hai!"
+        "message": "Future Feature System + Pro x-access-token/cURL Web Extractor 100% active hai!"
     }
 
 
 # =========================================================
-# WEB-TO-TELEGRAM DEEP SCANNER (LOGIN + LOCK BYPASS + AUTO-CLICK)
+# PRO WEB-TO-TELEGRAM DEEP SCANNER (x-access-token + cURL + SUBFOLDER CRAWLER)
 # =========================================================
 
 CHROME_UA = (
@@ -80,11 +82,14 @@ EMBED_HOST_RE = re.compile(
     r"player\.vimeo\.com|vimeo\.com/\d+|iframe\.mediadelivery\.net|b-cdn\.net|"
     r"cloudflarestream\.com|videodelivery\.net|dailymotion\.com/embed|wistia\.net|"
     r"fast\.wistia|jwplatform\.com|cdn\.jwplayer\.com|loom\.com/embed|streamable\.com|"
-    r"drive\.google\.com/file|mux\.com|vdocipher\.com|gumlet\.io|bunnycdn)",
+    r"drive\.google\.com/file|mux\.com|vdocipher\.com|gumlet\.io|bunnycdn|"
+    r"media-cdn\.classplusapp\.com|videos\.classplusapp\.com|tencdn\.classplusapp\.com|"
+    r"cpvod\.testbook\.com|d1d34p8vz63oiq\.cloudfront\.net)",
     re.IGNORECASE
 )
 RAW_URL_RE = re.compile(r'https?://[^\s"\'<>\\)\]}]+', re.IGNORECASE)
 B64_HTTP_RE = re.compile(r'(?:aHR0cHM6|aHR0cDov)[A-Za-z0-9+/=_-]{10,400}')
+JWT_RE = re.compile(r'eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}')
 API_PATH_RE = re.compile(
     r'["\']((?:https?://[^\s"\'<>]+)?/(?:api|v1|v2|v3|graphql|rest/v1)/[a-zA-Z0-9_\-/?=&.%]+)["\']',
     re.IGNORECASE
@@ -94,7 +99,12 @@ API_VIDEO_HINT_RE = re.compile(
     re.IGNORECASE
 )
 
-# Client-side paywall/enrollment JSON flags jinhe unlock patch karna hai
+VIDEO_JSON_KEYS = {
+    "videourl", "hlsurl", "streamurl", "playurl", "mp4url", "manifesturl",
+    "signedurl", "drmurl", "mediaurl", "contenturl", "recordingurl", "lectureurl"
+}
+SKIP_IMAGE_KEYS = {"thumb", "thumbnail", "image", "img", "poster", "banner", "icon", "avatar", "logo", "cover"}
+
 TRUE_UNLOCK_KEYS = {
     "ispaid", "paid", "isenrolled", "enrolled", "hasaccess", "issubscribed",
     "subscribed", "isunlocked", "unlocked", "didstudentpay", "canwatch",
@@ -106,6 +116,124 @@ FALSE_LOCK_KEYS = {
     "requirespayment", "requirepayment", "needpayment", "isrestricted",
     "restricted", "isblocked", "blocked", "ispreviewonly"
 }
+
+IGNORED_CURL_HEADERS = {
+    "host", "content-length", "accept-encoding", "connection", "sec-ch-ua",
+    "sec-ch-ua-mobile", "sec-ch-ua-platform", "sec-fetch-dest", "sec-fetch-mode",
+    "sec-fetch-site", "priority", "pragma", "cache-control", "user-agent", "accept",
+    "accept-language", "referer", "origin"
+}
+
+
+def parse_curl_command(raw_curl: str) -> dict:
+    txt = (raw_curl or "").strip()
+    if not txt:
+        raise ValueError("cURL text khali hai.")
+
+    # Windows CMD cURL (^) aur Bash multiline (\) dono handle karein
+    txt = txt.replace("\\\r\n", " ").replace("\\\n", " ")
+    txt = txt.replace("^\r\n", " ").replace("^\n", " ")
+    txt = txt.replace('^"', '"').replace("^&", "&").replace("^%", "%").replace("^?", "?")
+
+    url = ""
+    cookie_parts = []
+    auth_header = ""
+    x_access_token = ""
+    extra_headers = {}
+
+    try:
+        tokens = shlex.split(txt, posix=True)
+    except Exception:
+        tokens = []
+
+    if tokens:
+        i = 0
+        while i < len(tokens):
+            tok = tokens[i]
+            if tok in ("-H", "--header") and i + 1 < len(tokens):
+                hdr = tokens[i + 1]
+                if ":" in hdr:
+                    k, v = hdr.split(":", 1)
+                    k_clean = k.strip()
+                    v_clean = v.strip()
+                    kl = k_clean.lower()
+                    if kl == "cookie":
+                        cookie_parts.append(v_clean)
+                    elif kl == "authorization":
+                        auth_header = v_clean
+                    elif kl in ("x-access-token", "x-auth-token", "access-token"):
+                        x_access_token = v_clean
+                        if kl != "x-access-token":
+                            extra_headers[k_clean] = v_clean
+                    elif kl not in IGNORED_CURL_HEADERS and not kl.startswith(":"):
+                        extra_headers[k_clean] = v_clean
+                i += 2
+                continue
+            elif tok in ("-b", "--cookie") and i + 1 < len(tokens):
+                cookie_parts.append(tokens[i + 1].strip())
+                i += 2
+                continue
+            elif tok.startswith(("http://", "https://")) and not url:
+                url = tok.strip()
+            i += 1
+
+    # Fallback agar shlex URL na pakad paya ho
+    if not url:
+        m = RAW_URL_RE.search(txt)
+        if m:
+            url = m.group(0).strip("\"'")
+
+    # Fallback agar regex se x-access-token mile
+    if not x_access_token:
+        tm = re.search(r"x-access-token\s*:\s*([^\r\n\"']+)", txt, re.IGNORECASE)
+        if tm:
+            x_access_token = tm.group(1).strip()
+
+    return {
+        "ok": True,
+        "api_url": url,
+        "x_access_token": x_access_token,
+        "auth_header": auth_header,
+        "cookie_str": "; ".join(p for p in cookie_parts if p),
+        "custom_headers": extra_headers,
+        "custom_headers_json": json.dumps(extra_headers, indent=2) if extra_headers else ""
+    }
+
+
+def _parse_custom_headers_json(raw_json: str) -> dict:
+    if not raw_json or not raw_json.strip():
+        return {}
+    try:
+        parsed = json.loads(raw_json.strip())
+        if isinstance(parsed, dict):
+            return {str(k).strip(): str(v).strip() for k, v in parsed.items() if str(k).strip()}
+    except Exception:
+        pass
+    return {}
+
+
+def _auto_find_jwt_token(ls_json: str = "", ss_json: str = "") -> str:
+    # Agar user ne localStorage/sessionStorage paste kiya ho par x-access-token khali ho, to JWT auto-extract karein
+    for blob in (ls_json, ss_json):
+        if not blob or not blob.strip():
+            continue
+        try:
+            obj = json.loads(blob.strip())
+            if isinstance(obj, dict):
+                # Priority keys pehle check karein
+                for k, v in obj.items():
+                    kl = str(k).lower()
+                    if any(w in kl for w in ("token", "access", "auth", "jwt")):
+                        s = str(v)
+                        jm = JWT_RE.search(s)
+                        if jm:
+                            return jm.group(0)
+        except Exception:
+            pass
+        jm = JWT_RE.search(blob)
+        if jm:
+            return jm.group(0)
+    return ""
 
 
 def _patch_lock_flags_in_json(obj, patched_counter: list, depth: int = 0):
@@ -142,7 +270,13 @@ def _get_ffmpeg_path():
         return None
 
 
-def _build_headers(page_url: str, cookie_str: str = "", auth_header: str = ""):
+def _build_headers(
+    page_url: str,
+    cookie_str: str = "",
+    auth_header: str = "",
+    x_access_token: str = "",
+    custom_headers: dict = None
+):
     headers = {
         "User-Agent": CHROME_UA,
         "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,application/json,*/*;q=0.8",
@@ -153,10 +287,16 @@ def _build_headers(page_url: str, cookie_str: str = "", auth_header: str = ""):
         parsed = urlparse(page_url)
         if parsed.scheme and parsed.netloc:
             headers["Origin"] = f"{parsed.scheme}://{parsed.netloc}"
+    if custom_headers and isinstance(custom_headers, dict):
+        for k, v in custom_headers.items():
+            if k and v is not None:
+                headers[str(k)] = str(v)
     if cookie_str and cookie_str.strip():
         headers["Cookie"] = cookie_str.strip()
     if auth_header and auth_header.strip():
         headers["Authorization"] = auth_header.strip()
+    if x_access_token and x_access_token.strip():
+        headers["x-access-token"] = x_access_token.strip()
     return headers
 
 
@@ -184,7 +324,7 @@ def _is_candidate_video_url(u: str) -> str:
     low = u.lower()
     if any(low.endswith(ext) for ext in (
         ".js", ".css", ".png", ".jpg", ".jpeg", ".svg", ".webp", ".ico",
-        ".woff", ".woff2", ".gif", ".ttf", ".map", ".json"
+        ".woff", ".woff2", ".gif", ".ttf", ".map", ".json", ".pdf"
     )):
         return ""
     if MEDIA_EXT_RE.search(u):
@@ -230,14 +370,26 @@ def _walk_json_for_videos(data, add_item, base_url: str, source_tag: str, inheri
 
     if isinstance(data, dict):
         local_title = inherited_title
-        for tk in ("title", "name", "lesson_title", "video_title", "lecture_title", "heading", "label", "chapter_name"):
+        for tk in ("title", "name", "lesson_title", "video_title", "lecture_title", "heading", "label", "chapter_name", "contentName"):
             val = data.get(tk)
-            if isinstance(val, str) and 2 <= len(val.strip()) <= 140:
+            if isinstance(val, str) and 2 <= len(val.strip()) <= 160:
                 local_title = val.strip()
                 break
 
+        # Classplus/LMS style contentType check (2 = video, 3 = doc/pdf)
+        is_explicit_video_obj = (
+            data.get("contentType") == 2
+            or str(data.get("type", "")).lower() in ("video", "lecture", "recording", "stream")
+        )
+
         for k, v in data.items():
             k_low = str(k).lower()
+            k_norm = re.sub(r"[^a-z]", "", k_low)
+
+            # Thumbnail/Image URLs ko skip karein
+            if any(sk in k_low for sk in SKIP_IMAGE_KEYS):
+                continue
+
             if isinstance(v, str):
                 s_val = _unescape_text(v).strip()
                 if s_val.startswith(("http://", "https://", "//", "/")):
@@ -245,6 +397,10 @@ def _walk_json_for_videos(data, add_item, base_url: str, source_tag: str, inheri
                     kind = _is_candidate_video_url(c_url)
                     if kind:
                         add_item(c_url, local_title, f"{source_tag}_{kind}", base_u=base_url)
+                    elif (k_norm in VIDEO_JSON_KEYS or (is_explicit_video_obj and k_norm == "url")) and c_url:
+                        low_c = c_url.lower()
+                        if not any(low_c.endswith(ext) for ext in (".png", ".jpg", ".jpeg", ".webp", ".svg", ".pdf", ".css", ".js")):
+                            add_item(c_url, local_title, f"{source_tag}_signed_stream", base_u=base_url)
                 elif s_val.startswith(("aHR0cHM6", "aHR0cDov")):
                     for du in _decode_base64_urls(s_val):
                         kind = _is_candidate_video_url(du)
@@ -275,6 +431,77 @@ def _walk_json_for_videos(data, add_item, base_url: str, source_tag: str, inheri
                 kind = _is_candidate_video_url(cand)
                 if kind:
                     add_item(cand, inherited_title, f"{source_tag}_{kind}", base_u=base_url)
+
+
+def _extract_subfolders_from_json(data, out_list: list, depth: int = 0):
+    if depth > 10 or data is None:
+        return
+    if isinstance(data, dict):
+        is_folder = (
+            data.get("contentType") == 1
+            or data.get("isFolder") is True
+            or str(data.get("type", "")).lower() in ("folder", "section", "module", "chapter")
+        )
+        fid = data.get("id") or data.get("folderId") or data.get("_id")
+        fname = data.get("name") or data.get("title") or ""
+        if is_folder and fid is not None:
+            out_list.append((str(fid), str(fname).strip()))
+        for v in data.values():
+            if isinstance(v, (dict, list)):
+                _extract_subfolders_from_json(v, out_list, depth + 1)
+    elif isinstance(data, list):
+        for item in data:
+            _extract_subfolders_from_json(item, out_list, depth + 1)
+
+
+def _replace_query_param(url: str, key: str, value: str) -> str:
+    parsed = urlparse(url)
+    qs = parse_qs(parsed.query, keep_blank_values=True)
+    qs[key] = [value]
+    new_query = urlencode(qs, doseq=True)
+    return urlunparse(parsed._replace(query=new_query))
+
+
+async def _crawl_api_with_subfolders(hc: httpx.AsyncClient, start_api_url: str, add_item, meta: dict, crawl_folders: bool = True):
+    visited_urls = set()
+    queue = deque([(start_api_url, "")])
+    max_calls = 16 if crawl_folders else 1
+    calls = 0
+
+    while queue and calls < max_calls:
+        cur_url, folder_prefix = queue.popleft()
+        if cur_url in visited_urls:
+            continue
+        visited_urls.add(cur_url)
+        calls += 1
+
+        try:
+            r = await hc.get(cur_url, timeout=18.0)
+            meta["apis_probed"] += 1
+            if len(meta["sniffed_apis"]) < 20:
+                meta["sniffed_apis"].append(f"[{r.status_code}] {cur_url[:130]}")
+            if r.status_code != 200:
+                continue
+
+            txt = r.text or ""
+            if txt.lstrip().startswith(("{", "[")):
+                j = json.loads(txt)
+                _walk_json_for_videos(j, add_item, cur_url, "custom_api", inherited_title=folder_prefix)
+
+                if crawl_folders:
+                    subfolders = []
+                    _extract_subfolders_from_json(j, subfolders)
+                    for fid, fname in subfolders:
+                        next_url = _replace_query_param(start_api_url, "folderId", fid)
+                        if next_url not in visited_urls:
+                            label = f"{folder_prefix} / {fname}".strip(" /") if fname else folder_prefix
+                            queue.append((next_url, label))
+                            meta["folders_crawled"] += 1
+            else:
+                _scan_raw_text_block(txt, add_item, cur_url, "custom_api")
+        except Exception as e:
+            if len(meta["sniffed_apis"]) < 20:
+                meta["sniffed_apis"].append(f"[ERR] {cur_url[:100]} -> {str(e)[:40]}")
 
 
 def _scan_raw_text_block(text: str, add_item, base_url: str, source_tag: str):
@@ -346,8 +573,8 @@ async def _sniff_js_bundles_and_apis(hc: httpx.AsyncClient, soup: BeautifulSoup,
                 continue
             ct = (ar.headers.get("content-type") or "").lower()
             meta["apis_probed"] += 1
-            if len(meta["sniffed_apis"]) < 15:
-                meta["sniffed_apis"].append(f"[{ar.status_code}] {api_u}")
+            if len(meta["sniffed_apis"]) < 20:
+                meta["sniffed_apis"].append(f"[{ar.status_code}] {api_u[:130]}")
             if "json" in ct or (ar.text or "").lstrip().startswith(("{", "[")):
                 try:
                     jdata = ar.json()
@@ -362,7 +589,10 @@ async def _playwright_headless_sniff(
     page_url: str,
     cookie_str: str,
     auth_header: str,
+    x_access_token: str,
+    custom_headers: dict,
     local_storage_json: str,
+    session_storage_json: str,
     login_url: str,
     login_email: str,
     login_password: str,
@@ -380,6 +610,7 @@ async def _playwright_headless_sniff(
     meta["browser_used"] = True
     browser = None
     patched_counter = [0]
+    page_root_domain = ".".join((urlparse(page_url).hostname or "").split(".")[-2:]).lower()
 
     try:
         async with async_playwright() as p:
@@ -393,30 +624,39 @@ async def _playwright_headless_sniff(
                     "--single-process"
                 ]
             )
-            extra_headers = {}
-            if auth_header:
-                extra_headers["Authorization"] = auth_header
 
             context = await browser.new_context(
                 user_agent=CHROME_UA,
-                extra_http_headers=extra_headers or None,
                 ignore_https_errors=True,
                 viewport={"width": 1280, "height": 800}
             )
 
-            # 1. LocalStorage JSON inject karein (React/Firebase/JWT login tokens ke liye)
+            # 1. LocalStorage + SessionStorage inject karein
+            init_lines = []
             if local_storage_json and local_storage_json.strip():
                 try:
                     ls_dict = json.loads(local_storage_json.strip())
                     if isinstance(ls_dict, dict):
-                        ls_script = "\n".join(
-                            f"try {{ window.localStorage.setItem({json.dumps(str(k))}, {json.dumps(v if isinstance(v, str) else json.dumps(v))}); }} catch(e) {{}}"
-                            for k, v in ls_dict.items()
-                        )
-                        await context.add_init_script(ls_script)
-                        meta["login_note"] = f"LocalStorage ke {len(ls_dict)} keys inject ho gaye."
+                        for k, v in ls_dict.items():
+                            val_s = v if isinstance(v, str) else json.dumps(v)
+                            init_lines.append(f"try {{ window.localStorage.setItem({json.dumps(str(k))}, {json.dumps(val_s)}); }} catch(e) {{}}")
+                        meta["login_note"] = f"LocalStorage ({len(ls_dict)} keys) injected."
                 except Exception as e:
-                    meta["login_note"] = f"LocalStorage JSON invalid tha: {str(e)[:60]}"
+                    meta["login_note"] = f"LocalStorage JSON invalid: {str(e)[:50]}"
+
+            if session_storage_json and session_storage_json.strip():
+                try:
+                    ss_dict = json.loads(session_storage_json.strip())
+                    if isinstance(ss_dict, dict):
+                        for k, v in ss_dict.items():
+                            val_s = v if isinstance(v, str) else json.dumps(v)
+                            init_lines.append(f"try {{ window.sessionStorage.setItem({json.dumps(str(k))}, {json.dumps(val_s)}); }} catch(e) {{}}")
+                        meta["login_note"] = (meta["login_note"] + f" SessionStorage ({len(ss_dict)} keys) injected.").strip()
+                except Exception:
+                    pass
+
+            if init_lines:
+                await context.add_init_script("\n".join(init_lines))
 
             # 2. Cookies inject karein
             if cookie_str:
@@ -474,13 +714,10 @@ async def _playwright_headless_sniff(
                             await pass_el.press("Enter")
 
                         await asyncio.sleep(4.0)
-                        meta["login_note"] = f"Auto-Login submit hua (Current URL: {page.url[:60]})"
-                    else:
-                        meta["login_note"] = "Login form inputs nahi mile (ya aap pehle se logged-in hain)."
+                        meta["login_note"] = f"Auto-Login submit hua (URL: {page.url[:60]})"
                 except Exception as le:
                     meta["login_note"] = f"Auto-Login warning: {str(le)[:90]}"
 
-            # 4. Outgoing video request interceptor
             def on_request(req):
                 u = req.url
                 kind = _is_candidate_video_url(u)
@@ -489,11 +726,10 @@ async def _playwright_headless_sniff(
 
             page.on("request", on_request)
 
-            # 5. XHR/Fetch Network Interceptor + Client-Side Lock Bypass Patcher
+            # 4. Smart XHR/Fetch Route Interceptor (Same-domain par x-access-token/Custom Headers inject + Lock Bypass)
             async def handle_route(route):
                 req = route.request
                 rtype = req.resource_type
-                # Heavy images/fonts block karne se Render 512MB RAM bachti hai aur scan fast hota hai
                 if rtype in ("image", "font"):
                     await route.abort()
                     return
@@ -503,11 +739,24 @@ async def _playwright_headless_sniff(
                     return
 
                 try:
-                    resp = await route.fetch()
                     u = req.url
+                    req_host = (urlparse(u).hostname or "").lower()
+                    new_headers = dict(req.headers)
+
+                    # Sirf same root-domain APIs par auth tokens inject karein taaki third-party CORS na toote
+                    if not page_root_domain or page_root_domain in req_host:
+                        if custom_headers:
+                            for ck, cv in custom_headers.items():
+                                new_headers[ck] = cv
+                        if auth_header:
+                            new_headers["authorization"] = auth_header
+                        if x_access_token:
+                            new_headers["x-access-token"] = x_access_token
+
+                    resp = await route.fetch(headers=new_headers)
                     ct = (resp.headers.get("content-type") or "").lower()
-                    if len(meta["sniffed_apis"]) < 15:
-                        meta["sniffed_apis"].append(f"[{resp.status}] {u[:120]}")
+                    if len(meta["sniffed_apis"]) < 20:
+                        meta["sniffed_apis"].append(f"[{resp.status}] {u[:130]}")
 
                     kind = _is_candidate_video_url(u)
                     if kind:
@@ -528,7 +777,6 @@ async def _playwright_headless_sniff(
                             j_obj = json.loads(body_txt)
                             _walk_json_for_videos(j_obj, add_item, u, "browser_json")
 
-                            # Client-side lock flags (isPaid/locked/didStudentPay) ko patch karein
                             if bypass_client_lock:
                                 before = patched_counter[0]
                                 patched_obj = _patch_lock_flags_in_json(j_obj, patched_counter)
@@ -550,7 +798,7 @@ async def _playwright_headless_sniff(
 
             await page.route("**/*", handle_route)
 
-            # 6. Target course page kholein
+            # 5. Target course page kholein
             try:
                 await page.goto(page_url, wait_until="networkidle", timeout=35000)
             except Exception:
@@ -559,7 +807,7 @@ async def _playwright_headless_sniff(
             await page.evaluate("window.scrollTo(0, document.body.scrollHeight)")
             await asyncio.sleep(2.0)
 
-            # 7. Browser RAM / Global States (__NEXT_DATA__, Redux, LocalStorage) scan karein
+            # 6. Browser RAM / Global States scan karein
             try:
                 mem_dump = await page.evaluate("""() => {
                     const out = {};
@@ -583,11 +831,12 @@ async def _playwright_headless_sniff(
             except Exception:
                 pass
 
-            # 8. Auto-Click Video/Lesson Items (Client-side unlock hone ke baad players trigger karne ke liye)
+            # 7. Auto-Click Lessons/Folders/Videos
             if auto_click_videos:
                 click_sel = (
                     '[data-video], [data-lesson], [data-lecture], '
                     '[class*="lesson" i], [class*="lecture" i], [class*="video-item" i], '
+                    '[class*="folder" i], [class*="content" i] [role="button"], '
                     '[class*="chapter" i], [class*="curriculum" i] li'
                 )
                 try:
@@ -602,8 +851,6 @@ async def _playwright_headless_sniff(
                             await el.click(timeout=1500, force=True)
                             clicked += 1
                             await asyncio.sleep(0.8)
-
-                            # Agar lock modal khul gaya ho to Escape ya close button dabakar aage badhein
                             await page.keyboard.press("Escape")
                         except Exception:
                             pass
@@ -611,7 +858,6 @@ async def _playwright_headless_sniff(
                 except Exception:
                     pass
 
-            # 9. Final rendered DOM + iframes scan karein
             rendered_html = await page.content()
             soup = BeautifulSoup(rendered_html, "html.parser")
             for tag in soup.find_all(["video", "source", "iframe", "a"]):
@@ -683,27 +929,43 @@ async def deep_scan_webpage(
     page_url: str,
     cookie_str: str = "",
     auth_header: str = "",
+    x_access_token: str = "",
+    custom_headers_json: str = "",
     js_sniff: bool = True,
     use_browser: bool = False,
     extra_api_url: str = "",
+    crawl_folders: bool = True,
     local_storage_json: str = "",
+    session_storage_json: str = "",
     login_url: str = "",
     login_email: str = "",
     login_password: str = "",
     bypass_client_lock: bool = True,
     auto_click_videos: bool = True
 ):
-    headers = _build_headers(page_url, cookie_str, auth_header)
+    custom_headers = _parse_custom_headers_json(custom_headers_json)
+    auto_jwt_note = ""
+
+    # Agar x-access-token box khali ho lekin localStorage/sessionStorage mein JWT mila ho to auto-use karein
+    if not x_access_token:
+        detected_jwt = _auto_find_jwt_token(local_storage_json, session_storage_json)
+        if detected_jwt:
+            x_access_token = detected_jwt
+            auto_jwt_note = "Storage se JWT token auto-extract hua."
+
+    headers = _build_headers(page_url, cookie_str, auth_header, x_access_token, custom_headers)
     seen = set()
     results = []
     meta = {
         "js_bundles_scanned": 0,
         "apis_probed": 0,
+        "folders_crawled": 0,
         "browser_used": False,
         "browser_api_hits": 0,
         "lock_flags_patched": 0,
         "auto_clicks": 0,
-        "login_note": "",
+        "token_active": bool(x_access_token),
+        "login_note": auto_jwt_note,
         "browser_note": "",
         "sniffed_apis": []
     }
@@ -725,28 +987,22 @@ async def deep_scan_webpage(
 
     try:
         async with httpx.AsyncClient(headers=headers, follow_redirects=True, timeout=25.0, verify=False) as hc:
+            # 0. Extra Backend API + Auto Subfolder Crawler
             if extra_api_url and extra_api_url.startswith(("http://", "https://")):
-                try:
-                    er = await hc.get(extra_api_url, timeout=18.0)
-                    meta["apis_probed"] += 1
-                    meta["sniffed_apis"].append(f"[{er.status_code}] {extra_api_url}")
-                    etxt = er.text or ""
-                    if etxt.lstrip().startswith(("{", "[")):
-                        _walk_json_for_videos(json.loads(etxt), add_item, extra_api_url, "custom_api")
-                    else:
-                        _scan_raw_text_block(etxt, add_item, extra_api_url, "custom_api")
-                except Exception as e:
-                    print(f"[WebScan] Extra API warning: {e}")
+                await _crawl_api_with_subfolders(hc, extra_api_url, add_item, meta, crawl_folders=crawl_folders)
 
             res = await hc.get(page_url)
             ct = (res.headers.get("content-type") or "").lower()
             raw_text = res.text or ""
 
             if "json" in ct or raw_text.lstrip().startswith(("{", "[")):
-                try:
-                    _walk_json_for_videos(json.loads(raw_text), add_item, page_url, "direct_json")
-                except Exception:
-                    _scan_raw_text_block(raw_text, add_item, page_url, "direct_text")
+                if crawl_folders:
+                    await _crawl_api_with_subfolders(hc, page_url, add_item, meta, crawl_folders=True)
+                else:
+                    try:
+                        _walk_json_for_videos(json.loads(raw_text), add_item, page_url, "direct_json")
+                    except Exception:
+                        _scan_raw_text_block(raw_text, add_item, page_url, "direct_text")
             else:
                 soup = BeautifulSoup(raw_text, "html.parser")
                 if soup.title and soup.title.string:
@@ -798,15 +1054,22 @@ async def deep_scan_webpage(
     except Exception as e:
         print(f"[WebScan] HTML/API scan warning: {e}")
 
-    # Agar login credentials, localStorage, ya Headless Browser ON ho to Playwright chalayein
-    need_browser = use_browser or bool(login_email and login_password) or bool(local_storage_json.strip())
+    need_browser = (
+        use_browser
+        or bool(login_email and login_password)
+        or bool(local_storage_json.strip())
+        or bool(session_storage_json.strip())
+    )
     if need_browser or len(results) == 0:
         if need_browser:
             await _playwright_headless_sniff(
                 page_url=page_url,
                 cookie_str=cookie_str,
                 auth_header=auth_header,
+                x_access_token=x_access_token,
+                custom_headers=custom_headers,
                 local_storage_json=local_storage_json,
+                session_storage_json=session_storage_json,
                 login_url=login_url,
                 login_email=login_email,
                 login_password=login_password,
@@ -822,7 +1085,10 @@ async def deep_scan_webpage(
                     page_url=page_url,
                     cookie_str=cookie_str,
                     auth_header=auth_header,
+                    x_access_token=x_access_token,
+                    custom_headers=custom_headers,
                     local_storage_json=local_storage_json,
+                    session_storage_json=session_storage_json,
                     login_url=login_url,
                     login_email=login_email,
                     login_password=login_password,
@@ -873,6 +1139,8 @@ class WebToTelegramEngine:
         self.page_url = ""
         self.cookie_str = ""
         self.auth_header = ""
+        self.x_access_token = ""
+        self.custom_headers = {}
         self.delay_sec = 3
         self.strict_order = True
         self.current = {
@@ -996,6 +1264,8 @@ class WebToTelegramEngine:
             self.page_url = (config.get("page_url") or "").strip()
             self.cookie_str = (config.get("cookie_str") or "").strip()
             self.auth_header = (config.get("auth_header") or "").strip()
+            self.x_access_token = (config.get("x_access_token") or "").strip()
+            self.custom_headers = _parse_custom_headers_json(config.get("custom_headers_json") or "")
             self.delay_sec = max(1, int(config.get("delay_sec", 3)))
             self.strict_order = bool(config.get("strict_order", True))
             self.pending_videos = list(videos)
@@ -1020,7 +1290,13 @@ class WebToTelegramEngine:
     async def _process_one(self, dst_entity, video_item: dict):
         order = video_item["order"]
         title = video_item.get("title") or f"Video #{order}"
-        headers = _build_headers(self.page_url or video_item["url"], self.cookie_str, self.auth_header)
+        headers = _build_headers(
+            self.page_url or video_item["url"],
+            self.cookie_str,
+            self.auth_header,
+            self.x_access_token,
+            self.custom_headers
+        )
 
         self._cleanup_order_files(order)
         file_path = None
@@ -1139,6 +1415,16 @@ class WebToTelegramEngine:
 web_uploader = WebToTelegramEngine()
 
 
+@router.post("/web/parse-curl")
+async def web_parse_curl_endpoint(request: Request, _: bool = Depends(verify_admin)):
+    body = await request.json()
+    raw_curl = (body.get("curl") or "").strip()
+    try:
+        return parse_curl_command(raw_curl)
+    except Exception as e:
+        raise HTTPException(status_code=400, detail=f"cURL parse error: {str(e)}")
+
+
 @router.post("/web/scan")
 async def web_scan_endpoint(request: Request, _: bool = Depends(verify_admin)):
     body = await request.json()
@@ -1149,10 +1435,14 @@ async def web_scan_endpoint(request: Request, _: bool = Depends(verify_admin)):
         page_url=page_url,
         cookie_str=(body.get("cookie_str") or "").strip(),
         auth_header=(body.get("auth_header") or "").strip(),
+        x_access_token=(body.get("x_access_token") or "").strip(),
+        custom_headers_json=(body.get("custom_headers_json") or "").strip(),
         js_sniff=body.get("js_sniff", True),
         use_browser=bool(body.get("use_browser", False)),
         extra_api_url=(body.get("extra_api_url") or "").strip(),
+        crawl_folders=bool(body.get("crawl_folders", True)),
         local_storage_json=(body.get("local_storage_json") or "").strip(),
+        session_storage_json=(body.get("session_storage_json") or "").strip(),
         login_url=(body.get("login_url") or "").strip(),
         login_email=(body.get("login_email") or "").strip(),
         login_password=(body.get("login_password") or "").strip(),
