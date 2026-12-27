@@ -40,6 +40,13 @@ REGISTERED_PLUGINS = [
         "description": "Demo Video Blueprint Cloner, 1-Click cURL Parser, JWT Inspector, Multi-LMS Subfolder Crawler, Permanent Failed-Video Skip aur Bulk Uploader.",
         "endpoint": "/api/custom/web/status",
         "method": "GET"
+    },
+    {
+        "id": "sim_guard_plugin",
+        "name": "SIM-Guard & Fast Upload (cryptg) Check",
+        "description": "Check karta hai ki cryptg active hai, TG_SESSION zinda hai, aur Bot backup ready hai ya nahi.",
+        "endpoint": "/api/sim-guard/status",
+        "method": "GET"
     }
 ]
 
@@ -2123,7 +2130,7 @@ class WebToTelegramEngine:
         self.log("User ne Web Uploader pause kar diya.")
         return {"ok": True, "message": "Pause signal bhej diya gaya."}
 
-    async def _process_one(self, dst_entity, video_item: dict):
+    async def _process_one(self, active_client, dst_entity, video_item: dict):
         order = video_item["order"]
         title = video_item.get("title") or f"Video #{order}"
 
@@ -2160,9 +2167,9 @@ class WebToTelegramEngine:
 
             while True:
                 try:
-                    uploaded = await _tg_client.upload_file(file_path, part_size_kb=512, progress_callback=ul_cb)
+                    uploaded = await active_client.upload_file(file_path, part_size_kb=512, progress_callback=ul_cb)
                     caption = f"Index: {order:03d}\nTitle: {title}"
-                    await _tg_client.send_file(
+                    await active_client.send_file(
                         dst_entity,
                         uploaded,
                         caption=caption,
@@ -2188,8 +2195,14 @@ class WebToTelegramEngine:
 
     async def _worker(self):
         try:
-            dst_entity = await self._resolve_target(self.target_channel)
-            self.log(f"Target connected: {getattr(dst_entity, 'title', self.target_channel)}")
+            try:
+                from sim_guard import get_safe_uploader_and_entity
+                active_client, dst_entity, mode_tag = await get_safe_uploader_and_entity(self.target_channel)
+                self.log(f"Target connected ({mode_tag}): {getattr(dst_entity, 'title', self.target_channel)}")
+            except ImportError:
+                active_client = _tg_client
+                dst_entity = await self._resolve_target(self.target_channel)
+                self.log(f"Target connected (USER_SESSION): {getattr(dst_entity, 'title', self.target_channel)}")
         except Exception as e:
             self.status = "paused_on_error"
             self.log(f"Target Channel connect error: {e}")
@@ -2199,7 +2212,7 @@ class WebToTelegramEngine:
         self.failed_queue.sort(key=lambda x: x["video"]["order"])
         while self.failed_queue and not self.stop_flag:
             f_item = self.failed_queue[0]
-            ok, err = await self._process_one(dst_entity, f_item["video"])
+            ok, err = await self._process_one(active_client, dst_entity, f_item["video"])
             if ok:
                 self.failed_queue.pop(0)
                 self.uploaded_count += 1
@@ -2217,7 +2230,7 @@ class WebToTelegramEngine:
 
         while self.pending_videos and not self.stop_flag:
             v = self.pending_videos[0]
-            ok, err = await self._process_one(dst_entity, v)
+            ok, err = await self._process_one(active_client, dst_entity, v)
             if ok:
                 self.pending_videos.pop(0)
                 self.uploaded_count += 1
