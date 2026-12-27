@@ -53,7 +53,8 @@
     .progress-bg { width: 100%; height: 14px; background: #0f172a; border-radius: 8px; overflow: hidden; margin-top: 8px; border: 1px solid #334155; }
     .progress-fill { height: 100%; background: #10b981; width: 0%; transition: width 0.3s; }
     .logs { background: #020617; border: 1px solid #334155; border-radius: 8px; padding: 12px; height: 220px; overflow-y: auto; font-family: monospace; font-size: 12px; color: #a7f3d0; white-space: pre-wrap; word-break: break-word; }
-    .fail-item { background: #450a0a; border: 1px solid #991b1b; padding: 10px; border-radius: 8px; margin-top: 8px; font-size: 13px; }
+    .fail-item { background: #450a0a; border: 1px solid #991b1b; padding: 10px; border-radius: 8px; margin-top: 8px; font-size: 13px; display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 10px; }
+    .skip-item { background: #1c1917; border: 1px solid #78350f; color: #fcd34d; padding: 8px 10px; border-radius: 8px; margin-top: 6px; font-size: 12px; }
     .ch-item { display: flex; justify-content: space-between; align-items: center; padding: 10px; border-bottom: 1px solid #334155; gap: 10px; }
     .web-item { display: flex; align-items: flex-start; gap: 10px; padding: 10px; border-bottom: 1px solid #334155; }
     .web-item-url { font-size: 11px; color: #64748b; word-break: break-all; margin-top: 3px; }
@@ -253,7 +254,7 @@
       <div class="card">
         <h2>Universal Web-to-Telegram Pro Extractor <span id="webBadge" class="badge">idle</span></h2>
         <p style="font-size:13px;color:#94a3b8;margin-top:0">
-          Demo Video Blueprint Cloner, 1-Click cURL Auto-Fill, Multi-LMS Subfolder Crawler, 30+ Video Platforms aur Direct Bulk Link Uploader.
+          Demo Video Blueprint Cloner, 1-Click cURL Auto-Fill, Multi-LMS Subfolder Crawler, 30+ Video Platforms, Permanent Skip aur Direct Bulk Link Uploader.
         </p>
 
         <div class="curl-box">
@@ -401,6 +402,7 @@
           <button id="webScanBtn" onclick="scanWebPage()">1. Deep Scan Page (Demo Cloner + Crawler)</button>
           <button class="green" id="webStartBtn" onclick="startWebUpload(false)" disabled>2. Upload Selected to Telegram</button>
           <button class="green" onclick="startWebUpload(true)">Retry Failed / Resume</button>
+          <button class="amber" id="webSkipTopBtn" onclick="skipWebVideo(null, true)" disabled>Skip Failed &amp; Resume</button>
           <button class="gray" onclick="pauseWebUpload()">Pause</button>
         </div>
         <div id="webMsg" class="msg-box"></div>
@@ -438,12 +440,14 @@
         <div style="font-size:14px;color:#cbd5e1">
           <b>Uploaded:</b> <span id="webUpCount">0</span> / <span id="webTotalCount">0</span>
           &nbsp;|&nbsp; <b>Pending:</b> <span id="webPendCount">0</span>
+          &nbsp;|&nbsp; <b>Skipped:</b> <span id="webSkipCount" style="color:#fbbf24">0</span>
         </div>
         <div style="margin-top:8px;font-size:14px">
           <b>Current:</b> <span id="webCurrent">Idle</span>
         </div>
         <div class="progress-bg"><div id="webBar" class="progress-fill"></div></div>
         <div id="webFailBox" style="margin-top:10px"></div>
+        <div id="webSkipBox" style="margin-top:10px"></div>
         <div id="webLogs" class="logs" style="margin-top:12px;height:180px">Waiting for web extractor logs...</div>
       </div>
     </div>
@@ -589,23 +593,89 @@
       document.getElementById("webUpCount").textContent = w.uploaded_count;
       document.getElementById("webTotalCount").textContent = w.total_videos;
       document.getElementById("webPendCount").textContent = w.pending_count;
+      document.getElementById("webSkipCount").textContent = w.skipped_count || 0;
       document.getElementById("webCurrent").textContent = w.current.order
         ? `#${w.current.order} — ${w.current.phase} (${w.current.percent}%) — ${w.current.title}`
         : w.current.phase;
       document.getElementById("webBar").style.width = `${w.current.percent || 0}%`;
 
+      const failedList = w.failed_queue || [];
+      document.getElementById("webSkipTopBtn").disabled = failedList.length === 0;
+
       const fBox = document.getElementById("webFailBox");
       fBox.innerHTML = "";
-      (w.failed_queue || []).forEach(item => {
+      failedList.forEach(item => {
         const d = document.createElement("div");
         d.className = "fail-item";
-        d.textContent = `Video #${item.order} (${item.title}) — Error: ${item.error}`;
+
+        const txt = document.createElement("div");
+        txt.style.flex = "1";
+        txt.style.minWidth = "220px";
+        txt.textContent = `Video #${item.order} (${item.title}) — Error: ${item.error}`;
+
+        const actions = document.createElement("div");
+        actions.style.display = "flex";
+        actions.style.gap = "6px";
+        actions.style.flexShrink = "0";
+
+        const skipBtn = document.createElement("button");
+        skipBtn.className = "gray";
+        skipBtn.style.margin = "0";
+        skipBtn.style.padding = "6px 10px";
+        skipBtn.style.fontSize = "12px";
+        skipBtn.textContent = "Skip Video";
+        skipBtn.onclick = () => skipWebVideo(item.order, false);
+
+        const skipResBtn = document.createElement("button");
+        skipResBtn.className = "amber";
+        skipResBtn.style.margin = "0";
+        skipResBtn.style.padding = "6px 10px";
+        skipResBtn.style.fontSize = "12px";
+        skipResBtn.textContent = "Skip & Resume";
+        skipResBtn.onclick = () => skipWebVideo(item.order, true);
+
+        actions.appendChild(skipBtn);
+        actions.appendChild(skipResBtn);
+        d.appendChild(txt);
+        d.appendChild(actions);
         fBox.appendChild(d);
       });
+
+      const sBox = document.getElementById("webSkipBox");
+      sBox.innerHTML = "";
+      const skippedList = w.skipped_videos || [];
+      if (skippedList.length) {
+        const hdr = document.createElement("div");
+        hdr.style.fontSize = "12px";
+        hdr.style.color = "#fbbf24";
+        hdr.style.fontWeight = "700";
+        hdr.textContent = `Permanently Skipped Videos (${skippedList.length}) — Retry Failed mein nahi aayenge:`;
+        sBox.appendChild(hdr);
+
+        skippedList.forEach(s => {
+          const sd = document.createElement("div");
+          sd.className = "skip-item";
+          sd.textContent = `Skipped #${s.order} — ${s.title}`;
+          sBox.appendChild(sd);
+        });
+      }
 
       const logEl = document.getElementById("webLogs");
       if (w.logs && w.logs.length) logEl.textContent = w.logs.join("\n");
     } catch (e) {}
+  }
+
+  async function skipWebVideo(order, autoResume) {
+    try {
+      const res = await api("/api/custom/web/skip", "POST", {
+        order: order,
+        auto_resume: autoResume
+      });
+      showBox("webMsg", res.message);
+      refreshWebStatus();
+    } catch (e) {
+      showBox("webMsg", "Skip Error: " + e.message);
+    }
   }
 
   function renderCaughtVideos(videos) {
