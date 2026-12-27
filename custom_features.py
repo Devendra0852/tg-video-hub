@@ -36,8 +36,8 @@ REGISTERED_PLUGINS = [
     },
     {
         "id": "web_video_extractor",
-        "name": "Universal Web-to-Telegram Pro Extractor (Demo Cloner + Multi-LMS + Bulk)",
-        "description": "Demo Video Blueprint Cloner, 1-Click cURL Parser, JWT Inspector, Multi-LMS Subfolder Crawler, 30+ Video Platforms, Headless Browser aur Bulk Uploader.",
+        "name": "Universal Web-to-Telegram Pro Extractor (Demo Cloner + Multi-LMS + Bulk + Skip)",
+        "description": "Demo Video Blueprint Cloner, 1-Click cURL Parser, JWT Inspector, Multi-LMS Subfolder Crawler, Permanent Failed-Video Skip aur Bulk Uploader.",
         "endpoint": "/api/custom/web/status",
         "method": "GET"
     }
@@ -65,7 +65,7 @@ async def list_plugins(_: bool = Depends(verify_admin)):
 async def quick_check(_: bool = Depends(verify_admin)):
     return {
         "ok": True,
-        "message": "Future Feature System + Universal Demo-Cloner Web Extractor 100% active hai!"
+        "message": "Future Feature System + Universal Web Extractor (with Permanent Skip) 100% active hai!"
     }
 
 
@@ -269,10 +269,6 @@ def parse_curl_command(raw_curl: str) -> dict:
 
 
 def parse_demo_signer_curl(raw_curl: str) -> dict:
-    """
-    Unlocked demo video ke signing API cURL (GET ya POST) ko blueprint mein badalta hai
-    taaki exact same endpoint + headers baaki videos ke liye replay ho sakein.
-    """
     txt = _normalize_curl_text(raw_curl)
     if not txt:
         return {}
@@ -360,14 +356,12 @@ def parse_demo_signer_curl(raw_curl: str) -> dict:
     target_key = ""
     target_type = ""
 
-    # 1. Check query params for URL target
     for k, v in query_params.items():
         kl = re.sub(r"[^a-z]", "", k.lower())
         if str(v).startswith(("http://", "https://")) or kl in url_param_names:
             target_location, target_key, target_type = "query", k, "URL"
             break
 
-    # 2. Check JSON body for URL target
     if not target_key and isinstance(json_body, dict):
         for k, v in json_body.items():
             kl = re.sub(r"[^a-z]", "", k.lower())
@@ -375,7 +369,6 @@ def parse_demo_signer_curl(raw_curl: str) -> dict:
                 target_location, target_key, target_type = "json", k, "URL"
                 break
 
-    # 3. Check query params for ID target
     if not target_key:
         for k in query_params.keys():
             kl = re.sub(r"[^a-z]", "", k.lower())
@@ -383,7 +376,6 @@ def parse_demo_signer_curl(raw_curl: str) -> dict:
                 target_location, target_key, target_type = "query", k, "ID"
                 break
 
-    # 4. Check JSON body for ID target
     if not target_key and isinstance(json_body, dict):
         for k in json_body.keys():
             kl = re.sub(r"[^a-z]", "", k.lower())
@@ -507,7 +499,6 @@ async def _replay_demo_signer(spec: dict, candidate_url: str = "", item_id: str 
                         return signed, 200, ""
                 except Exception:
                     pass
-                # Fallback regex agar raw text mein stream link ho
                 for um in RAW_URL_RE.finditer(_unescape_text(sr.text or "")):
                     cand = um.group(0).rstrip(".,;\"'")
                     if _is_candidate_video_url(cand):
@@ -1879,6 +1870,7 @@ class WebToTelegramEngine:
         self.total_videos = 0
         self.uploaded_count = 0
         self.failed_queue = []
+        self.skipped_videos = []
         self.pending_videos = []
         self.target_channel = ""
         self.page_url = ""
@@ -2021,6 +2013,13 @@ class WebToTelegramEngine:
             except Exception:
                 pass
 
+    def _purge_skipped_from_queues(self):
+        skipped_orders = {s["order"] for s in self.skipped_videos}
+        if not skipped_orders:
+            return
+        self.failed_queue = [x for x in self.failed_queue if x["video"]["order"] not in skipped_orders]
+        self.pending_videos = [v for v in self.pending_videos if v["order"] not in skipped_orders]
+
     async def start(self, config: dict):
         if self.is_running():
             return {"ok": False, "message": "Web Uploader pehle se chal raha hai."}
@@ -2045,16 +2044,78 @@ class WebToTelegramEngine:
             self.strict_order = bool(config.get("strict_order", True))
             self.pending_videos = list(videos)
             self.failed_queue = []
+            self.skipped_videos = []
             self.total_videos = len(videos)
             self.uploaded_count = 0
         else:
+            # Skipped videos kabhi Retry Failed / Resume mein wapas nahi aayenge
+            self._purge_skipped_from_queues()
             if not self.pending_videos and not self.failed_queue:
-                return {"ok": False, "message": "Resume karne ke liye koi pending ya failed video nahi hai."}
+                return {"ok": False, "message": "Resume karne ke liye koi pending ya failed video nahi hai (skipped videos retry nahi hote)."}
 
         self.stop_flag = False
         self.status = "running"
         self.task = asyncio.create_task(self._worker())
         return {"ok": True, "message": f"Web-to-Telegram Upload start ho gaya ({len(self.failed_queue) + len(self.pending_videos)} videos queue mein)!"}
+
+    async def skip_failed(self, order: int = None, auto_resume: bool = False):
+        if not self.failed_queue:
+            return {"ok": False, "message": "Skip karne ke liye koi failed video nahi hai."}
+
+        self.failed_queue.sort(key=lambda x: x["video"]["order"])
+        target_idx = 0
+        if order is not None:
+            target_idx = next(
+                (i for i, x in enumerate(self.failed_queue) if x["video"]["order"] == order),
+                -1
+            )
+            if target_idx == -1:
+                return {"ok": False, "message": f"Video #{order} failed list mein nahi mila."}
+
+        removed = self.failed_queue.pop(target_idx)
+        vid = removed["video"]
+        v_order = vid["order"]
+        v_title = vid.get("title") or f"Video #{v_order}"
+
+        if not any(s["order"] == v_order for s in self.skipped_videos):
+            self.skipped_videos.append({
+                "order": v_order,
+                "title": v_title,
+                "error": removed.get("error", "")
+            })
+
+        self._purge_skipped_from_queues()
+        self._cleanup_order_files(v_order)
+        self.log(f"[#{v_order}] PERMANENTLY SKIPPED: {v_title[:55]} (Retry Failed mein nahi aayega)")
+
+        if auto_resume and not self.is_running():
+            if self.failed_queue or self.pending_videos:
+                self.stop_flag = False
+                self.status = "running"
+                self.task = asyncio.create_task(self._worker())
+                return {
+                    "ok": True,
+                    "message": f"Video #{v_order} permanently skip ho gaya! Agle video se upload resume ho gaya hai."
+                }
+            self.status = "completed"
+            self.current = {"order": None, "title": "All Done", "phase": "completed", "percent": 100.0}
+            return {
+                "ok": True,
+                "message": f"Video #{v_order} skip ho gaya. Saare baaki videos complete ho chuke hain!"
+            }
+
+        if not self.is_running():
+            if not self.failed_queue and not self.pending_videos:
+                self.status = "completed"
+                self.current = {"order": None, "title": "All Done", "phase": "completed", "percent": 100.0}
+            elif not self.failed_queue:
+                self.status = "paused"
+                self.current = {"order": None, "title": f"Skipped #{v_order}", "phase": "paused", "percent": 0.0}
+
+        return {
+            "ok": True,
+            "message": f"Video #{v_order} permanently skip ho gaya (ab Retry Failed mein nahi aayega). Aage badhne ke liye 'Retry Failed / Resume' dabayein."
+        }
 
     async def pause(self):
         self.stop_flag = True
@@ -2134,6 +2195,7 @@ class WebToTelegramEngine:
             self.log(f"Target Channel connect error: {e}")
             return
 
+        self._purge_skipped_from_queues()
         self.failed_queue.sort(key=lambda x: x["video"]["order"])
         while self.failed_queue and not self.stop_flag:
             f_item = self.failed_queue[0]
@@ -2168,7 +2230,7 @@ class WebToTelegramEngine:
                 self.failed_queue.append({"video": v, "error": err})
                 if self.strict_order:
                     self.status = "paused_on_error"
-                    self.log(f"STRICT STOP: Video #{v['order']} fail hua. Pehle ise poora karenge.")
+                    self.log(f"STRICT STOP: Video #{v['order']} fail hua. Pehle ise poora karein ya Skip dabayein.")
                     return
 
         if not self.stop_flag:
@@ -2183,6 +2245,8 @@ class WebToTelegramEngine:
             "total_videos": self.total_videos,
             "uploaded_count": self.uploaded_count,
             "pending_count": len(self.pending_videos),
+            "skipped_count": len(self.skipped_videos),
+            "skipped_videos": self.skipped_videos[-50:],
             "failed_queue": [
                 {"order": x["video"]["order"], "title": x["video"]["title"], "error": x["error"]}
                 for x in self.failed_queue
@@ -2237,6 +2301,20 @@ async def web_scan_endpoint(request: Request, _: bool = Depends(verify_admin)):
 async def web_start_endpoint(request: Request, _: bool = Depends(verify_admin)):
     body = await request.json()
     return await web_uploader.start(body)
+
+
+@router.post("/web/skip")
+async def web_skip_endpoint(request: Request, _: bool = Depends(verify_admin)):
+    body = {}
+    try:
+        body = await request.json()
+    except Exception:
+        pass
+    order = body.get("order")
+    if order is not None:
+        order = int(order)
+    auto_resume = bool(body.get("auto_resume", False))
+    return await web_uploader.skip_failed(order=order, auto_resume=auto_resume)
 
 
 @router.post("/web/pause")
