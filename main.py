@@ -16,6 +16,7 @@ from telethon.errors import FileReferenceExpiredError
 from state_store import store
 from copier_engine import copier
 from custom_features import router as custom_router, init_custom_features
+from sim_guard import router as sim_guard_router, init_sim_guard
 
 API_ID = int(os.environ["API_ID"])
 API_HASH = os.environ["API_HASH"]
@@ -73,17 +74,19 @@ async def auto_ping_loop():
 async def lifespan(app: FastAPI):
     global ping_bg_task
     await client.connect()
-    if not await client.is_user_authorized():
-        raise RuntimeError("TG_SESSION valid nahi hai! Dobara generate karein.")
-
     init_custom_features(client)
-    await store.load(client)
-    ping_bg_task = asyncio.create_task(auto_ping_loop())
+    init_sim_guard(client)
 
-    if store.data["settings"].get("auto_resume_on_boot", True):
-        if store.data["copier"].get("status") == "running":
-            copier.log("Server restart detect hua! Last video se auto-resume kar rahe hain...")
-            await copier.start(client)
+    if await client.is_user_authorized():
+        await store.load(client)
+        ping_bg_task = asyncio.create_task(auto_ping_loop())
+
+        if store.data["settings"].get("auto_resume_on_boot", True):
+            if store.data["copier"].get("status") == "running":
+                copier.log("Server restart detect hua! Last video se auto-resume kar rahe hain...")
+                await copier.start(client)
+    else:
+        print("[SIM-Guard WARNING] TG_SESSION expired/logged out! Bot backup ya /api/sim-guard/relogin/send-otp use karein.")
 
     yield
 
@@ -94,6 +97,7 @@ async def lifespan(app: FastAPI):
 
 app = FastAPI(lifespan=lifespan)
 app.include_router(custom_router)
+app.include_router(sim_guard_router)
 
 
 def require_admin(x_admin_pass: str = Header(default="")):
