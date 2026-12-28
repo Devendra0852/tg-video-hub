@@ -18,7 +18,7 @@ from telethon.errors import FloodWaitError
 from telethon.tl.types import DocumentAttributeVideo
 from telethon.tl.functions.channels import GetFullChannelRequest
 
-WORK_DIR = "/tmp/ghost_brain_v4"
+WORK_DIR = "/tmp/ghost_brain_v5"
 UNPIN_DIR = "/tmp/ghost_unpin_factory"
 os.makedirs(WORK_DIR, exist_ok=True)
 os.makedirs(UNPIN_DIR, exist_ok=True)
@@ -46,7 +46,7 @@ state = {
     "ledger_msg_id": None,
     "job_queue": deque(),
     "processed_job_msgs": set(),
-    "unpin_buffers": {}  # job_id -> {"total": N, "filename": str, "parts": {idx: path}}
+    "unpin_buffers": {}
 }
 
 
@@ -124,12 +124,23 @@ def prepare_streamable_mp4(in_path: str, tag: str):
 
 
 # =========================================================
-# 1. CLOUD APK FACTORY (#UNPIN_PART -> SSL UNPIN + FLAG_SECURE STRIP)
+# 1. CLOUD APK FACTORY v5.0 (SSL + VPN + PROXY + BLACKSCREEN)
 # =========================================================
 
-def _strip_flag_secure_in_dir(decode_dir: str) -> int:
-    """Decompiled smali files mein FLAG_SECURE (0x2000) calls ko safely neutralize karta hai."""
-    patched = 0
+def _apply_stealth_smali_patches(decode_dir: str) -> dict:
+    """
+    4-in-1 Stealth Smali Patcher:
+    1) FLAG_SECURE (0x2000 -> 0x0)
+    2) VPN Detection Killer: hasTransport(0x4) -> false, tun0/ppp0 -> zzz0/zzz1
+    3) Proxy Detection Killer: http.proxyHost / https.proxyHost -> http.nopeHost
+    """
+    stats = {"flag_secure": 0, "anti_vpn": 0, "anti_proxy": 0}
+    vpn_transport_re = re.compile(
+        r"(const/4\s+([vp]\d+),\s*0x4\s*\n\s*"
+        r"invoke-virtual\s+\{[vp]\d+,\s*\2\},\s*Landroid/net/NetworkCapabilities;->hasTransport\(I\)Z\s*\n\s*)"
+        r"move-result\s+([vp]\d+)"
+    )
+
     for root, _, files in os.walk(decode_dir):
         for fn in files:
             if not fn.endswith(".smali"):
@@ -137,19 +148,41 @@ def _strip_flag_secure_in_dir(decode_dir: str) -> int:
             fp = os.path.join(root, fn)
             try:
                 txt = open(fp, "r", encoding="utf-8", errors="ignore").read()
-                if "0x2000" not in txt or ("setFlags" not in txt and "addFlags" not in txt):
-                    continue
-                new_txt = re.sub(
-                    r"(const/16\s+[vp]\d+,\s*)0x2000\b",
-                    r"\g<1>0x0",
-                    txt
-                )
+                new_txt = txt
+
+                if "0x2000" in new_txt and ("setFlags" in new_txt or "addFlags" in new_txt):
+                    t2 = re.sub(r"(const/16\s+[vp]\d+,\s*)0x2000\b", r"\g<1>0x0", new_txt)
+                    if t2 != new_txt:
+                        stats["flag_secure"] += 1
+                        new_txt = t2
+
+                if "NetworkCapabilities;->hasTransport(I)Z" in new_txt:
+                    t2, cnt = vpn_transport_re.subn(r"\g<1>const/4 \g<3>, 0x0", new_txt)
+                    if cnt > 0:
+                        stats["anti_vpn"] += cnt
+                        new_txt = t2
+
+                if "NetworkInterface" in new_txt and ('"tun0"' in new_txt or '"ppp0"' in new_txt):
+                    t2 = new_txt.replace('"tun0"', '"zzz0"').replace('"ppp0"', '"zzz1"')
+                    if t2 != new_txt:
+                        stats["anti_vpn"] += 1
+                        new_txt = t2
+
+                if "getProperty" in new_txt and ("http.proxyHost" in new_txt or "https.proxyHost" in new_txt):
+                    t2 = (
+                        new_txt.replace('"http.proxyHost"', '"http.nopeHost"')
+                        .replace('"https.proxyHost"', '"https.nopeHost"')
+                        .replace('"http.proxyPort"', '"http.nopePort"')
+                    )
+                    if t2 != new_txt:
+                        stats["anti_proxy"] += 1
+                        new_txt = t2
+
                 if new_txt != txt:
                     open(fp, "w", encoding="utf-8").write(new_txt)
-                    patched += 1
             except Exception:
                 pass
-    return patched
+    return stats
 
 
 def run_apk_unpin_sync(in_path: str, job_dir: str):
@@ -159,8 +192,7 @@ def run_apk_unpin_sync(in_path: str, job_dir: str):
             shell=True, check=True
         )
 
-    # Single APK par --wait hook se FLAG_SECURE bhi hata denge; split .apks par direct apk-mitm
-    flag_hits = 0
+    patch_stats = {"flag_secure": 0, "anti_vpn": 0, "anti_proxy": 0}
     if in_path.lower().endswith(".apk"):
         try:
             proc = subprocess.Popen(
@@ -178,11 +210,11 @@ def run_apk_unpin_sync(in_path: str, job_dir: str):
                     tmp_dir = m.group(1)
                 if "press enter" in line.lower() or "waiting for you" in line.lower():
                     if tmp_dir:
-                        flag_hits = _strip_flag_secure_in_dir(tmp_dir)
+                        patch_stats = _apply_stealth_smali_patches(tmp_dir)
                     proc.stdin.write("\n")
                     proc.stdin.flush()
                     break
-            proc.wait(timeout=300)
+            proc.wait(timeout=360)
         except Exception:
             pass
 
@@ -193,7 +225,7 @@ def run_apk_unpin_sync(in_path: str, job_dir: str):
 
     if not patched:
         raise RuntimeError("apk-mitm ke baad patched file nahi bani.")
-    return patched[0], flag_hits
+    return patched[0], patch_stats
 
 
 async def handle_unpin_part(bot: TelegramClient, msg):
@@ -213,10 +245,13 @@ async def handle_unpin_part(bot: TelegramClient, msg):
     buf["parts"][part_idx] = part_path
 
     if len(buf["parts"]) < total_parts:
-        await bot.send_message(CONTROL_CHANNEL_ID, f"Cloud Factory: Part {len(buf['parts'])}/{total_parts} received ({fname})...")
+        await bot.send_message(CONTROL_CHANNEL_ID, f"Cloud Factory v5: Part {len(buf['parts'])}/{total_parts} received ({fname})...")
         return True
 
-    await bot.send_message(CONTROL_CHANNEL_ID, f"Cloud Factory: Saare parts mil gaye! SSL Unpin + Anti-Blackscreen patch chal raha hai ({fname})...")
+    await bot.send_message(
+        CONTROL_CHANNEL_ID,
+        f"Cloud Factory v5: Saare parts mil gaye! 4-in-1 Patch (SSL + Anti-VPN + Anti-Proxy + Anti-Blackscreen) chal raha hai ({fname})..."
+    )
     joined_path = os.path.join(job_dir, fname)
     with open(joined_path, "wb") as out_f:
         for i in range(1, total_parts + 1):
@@ -224,15 +259,21 @@ async def handle_unpin_part(bot: TelegramClient, msg):
                 shutil.copyfileobj(pf, out_f)
 
     try:
-        patched_file, flag_hits = await asyncio.to_thread(run_apk_unpin_sync, joined_path, job_dir)
+        patched_file, st = await asyncio.to_thread(run_apk_unpin_sync, joined_path, job_dir)
         ul = await bot.upload_file(patched_file, part_size_kb=512)
         await bot.send_file(
             CONTROL_CHANNEL_ID,
             ul,
-            caption=f"READY TO INSTALL!\nFile: `{os.path.basename(patched_file)}`\nSSL Pinning: REMOVED\nFLAG_SECURE patches: {flag_hits}\n(Purani app uninstall karke ise install karein)"
+            caption=(
+                f"READY TO INSTALL (v5.0 Stealth Patched)!\n"
+                f"File: `{os.path.basename(patched_file)}`\n"
+                f"SSL Pinning: REMOVED\n"
+                f"FLAG_SECURE: {st['flag_secure']} | Anti-VPN: {st['anti_vpn']} | Anti-Proxy: {st['anti_proxy']}\n"
+                f"(Purani original app uninstall karke ye install karein)"
+            )
         )
     except Exception as e:
-        await bot.send_message(CONTROL_CHANNEL_ID, f"Cloud APK Factory Error: `{str(e)[:200]}`")
+        await bot.send_message(CONTROL_CHANNEL_ID, f"Cloud APK Factory Error: `{str(e)[:220]}`")
     finally:
         state["unpin_buffers"].pop(job_id, None)
         shutil.rmtree(job_dir, ignore_errors=True)
@@ -301,7 +342,6 @@ async def _verify_stream_alive(url: str, headers: dict) -> bool:
 
 
 async def run_cloud_server_assault(job: dict) -> list:
-    """Locked candidates par 5-Vector Server-Side Assault chala kar playable URLs nikalta hai."""
     locked = job.get("locked_candidates") or []
     if not locked:
         return []
@@ -322,7 +362,6 @@ async def run_cloud_server_assault(job: dict) -> list:
         folder = lc.get("folder") or "Assault"
 
         found = ""
-        # Vector 1: Signer Replay + API-Version Downgrade (by ID)
         if bp and item_id:
             for ver in (None, "28", "24", "20", "18"):
                 cand = await replay_signer_blueprint(bp, item_id=item_id, api_ver=ver)
@@ -330,7 +369,6 @@ async def run_cloud_server_assault(job: dict) -> list:
                     found = cand
                     break
 
-        # Vector 2 & 3: CDN Mirrors + Wildcard Demo Token + Signer URL Replay
         if not found and base_dir.startswith("http"):
             p = urlparse(base_dir)
             mirrors = [
@@ -368,10 +406,6 @@ async def run_cloud_server_assault(job: dict) -> list:
 # =========================================================
 
 def download_with_aes_vault_sync(url: str, tag: str, headers: dict, aes_keys: dict):
-    """
-    Agar .m3u8 mein #EXT-X-KEY hai aur hamare Key Vault mein 16-byte key pakdi hui hai,
-    to local patched .m3u8 banakar FFmpeg se offline decrypt karke clean MP4 banata hai!
-    """
     ff, _ = _ffmpeg_bins()
     if aes_keys and ".m3u8" in url.lower():
         try:
@@ -381,7 +415,6 @@ def download_with_aes_vault_sync(url: str, tag: str, headers: dict, aes_keys: di
                     playlist_url = str(r.url)
                     text = r.text
 
-                    # Agar master playlist hai to highest bandwidth media playlist pick karo
                     if "#EXT-X-STREAM-INF" in text:
                         lines = [ln.strip() for ln in text.splitlines() if ln.strip()]
                         best_u = ""
@@ -395,7 +428,6 @@ def download_with_aes_vault_sync(url: str, tag: str, headers: dict, aes_keys: di
                                 text = r2.text
 
                     if "#EXT-X-KEY" in text:
-                        # Match captured key by exact URI, path suffix, ya single captured key
                         key_file = os.path.join(WORK_DIR, f"{tag}_aes.key")
                         uri_m = re.search(r'URI="([^"]+)"', text)
                         matched_b64 = ""
@@ -443,7 +475,6 @@ def download_with_aes_vault_sync(url: str, tag: str, headers: dict, aes_keys: di
         except Exception as e:
             print(f"[GhostBrain] AES Vault fallback to yt-dlp: {e}")
 
-    # Standard yt-dlp high-speed downloader
     out_tmpl = os.path.join(WORK_DIR, f"{tag}.%(ext)s")
     opts = {
         "outtmpl": out_tmpl,
@@ -562,7 +593,6 @@ async def process_job(bot: TelegramClient, job: dict):
     pdfs = list(job.get("pdfs") or [])
     apis = list(job.get("apis") or [])
 
-    # 1) Auto-crawl Batch APIs via existing custom_features.py
     if apis:
         try:
             from custom_features import deep_scan_webpage
@@ -579,7 +609,6 @@ async def process_job(bot: TelegramClient, job: dict):
         except Exception:
             pass
 
-    # 2) Cloud 5-Vector Server-Side Assault on locked_candidates
     if job.get("locked_candidates"):
         unlocked = await run_cloud_server_assault(job)
         if unlocked:
@@ -588,7 +617,7 @@ async def process_job(bot: TelegramClient, job: dict):
 
     await bot.send_message(
         CONTROL_CHANNEL_ID,
-        f"Job v4 Started -> `{target_id}`\nVideos: {len(videos)} | PDFs: {len(pdfs)} | AES Keys: {len(aes_keys)}"
+        f"Job v5 Started -> `{target_id}`\nVideos: {len(videos)} | PDFs: {len(pdfs)} | AES Keys: {len(aes_keys)}"
     )
 
     for idx, v in enumerate(videos, start=1):
@@ -604,7 +633,7 @@ async def process_job(bot: TelegramClient, job: dict):
         if not url:
             continue
 
-        tag = f"gb4_{int(time.time())}_{idx}"
+        tag = f"gb5_{int(time.time())}_{idx}"
         state["status"] = "running"
         state["current"] = f"[{idx}/{len(videos)}] {title[:55]}"
         state["skip_current"] = False
@@ -615,7 +644,6 @@ async def process_job(bot: TelegramClient, job: dict):
             if state["skip_current"]:
                 break
             try:
-                # Auto-Resigner: agar Signer Blueprint hai aur retry ya expiring link hai to fresh sign karo
                 dl_url = url
                 if attempt == 1 and signer_bp:
                     refreshed = await replay_signer_blueprint(signer_bp, candidate_url=url.split("?")[0], item_id=str(v.get("id") or ""))
@@ -701,7 +729,7 @@ async def process_job(bot: TelegramClient, job: dict):
     state["current"] = "All jobs completed!"
     await bot.send_message(
         CONTROL_CHANNEL_ID,
-        f"Job v4 Done! Uploaded: {state['uploaded']} | Skipped: {state['skipped']} | Failed: {state['failed']}"
+        f"Job v5 Done! Uploaded: {state['uploaded']} | Skipped: {state['skipped']} | Failed: {state['failed']}"
     )
 
 
@@ -729,7 +757,7 @@ async def main():
         txt = (ev.raw_text or "").strip()
         if txt == "/status":
             await ev.reply(
-                f"Ghost Brain v4.0 | Status: `{state['status']}` | Paused: `{state['paused']}`\n"
+                f"Ghost Brain v5.0 | Status: `{state['status']}` | Paused: `{state['paused']}`\n"
                 f"cryptg Fast Upload: `{cryptg_ok}`\n"
                 f"Current: {state['current']}\n"
                 f"Uploaded: {state['uploaded']} | Skipped: {state['skipped']} | Failed: {state['failed']}\n"
@@ -764,8 +792,9 @@ async def main():
     asyncio.create_task(worker_loop(bot))
     await bot.send_message(
         CONTROL_CHANNEL_ID,
-        f"Ghost Brain v4.0 Online! (cryptg={cryptg_ok} | Cloud APK Factory + AES Vault + Server Assault READY)\nCommands: /status /skip /pause /resume"
+        f"Ghost Brain v5.0 Online! (cryptg={cryptg_ok} | 4-in-1 Cloud APK Factory + AES Vault + Server Assault READY)\nCommands: /status /skip /pause /resume"
     )
+    print("[GhostBrain v5.0] Listening on Telegram Control Channel...")
     await bot.run_until_disconnected()
 
 
