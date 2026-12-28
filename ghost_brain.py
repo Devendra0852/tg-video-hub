@@ -1,10 +1,13 @@
 import os
 import re
+import pty
 import json
 import glob
 import time
 import base64
 import shutil
+import select
+import zipfile
 import asyncio
 import hashlib
 import subprocess
@@ -20,8 +23,10 @@ from telethon.tl.functions.channels import GetFullChannelRequest
 
 WORK_DIR = "/tmp/ghost_brain_v5"
 UNPIN_DIR = "/tmp/ghost_unpin_factory"
+TOOLS_DIR = "/tmp/sniper_tools"
 os.makedirs(WORK_DIR, exist_ok=True)
 os.makedirs(UNPIN_DIR, exist_ok=True)
+os.makedirs(TOOLS_DIR, exist_ok=True)
 
 API_ID = int(os.environ["API_ID"])
 API_HASH = os.environ["API_HASH"]
@@ -32,6 +37,7 @@ DEFAULT_TARGET_ID = int(os.environ.get("TARGET_CHANNEL_ID", "0") or "0")
 
 MAX_TG_MB = 1950
 VIDEO_URL_RE = re.compile(r'https?://[^\s"\'<>\\]+\.(?:m3u8|mpd|mp4)(?:\?[^\s"\'<>\\]*)?', re.IGNORECASE)
+ANSI_RE = re.compile(r"\x1b\[[0-9;?]*[a-zA-Z]")
 
 state = {
     "status": "idle",
@@ -124,8 +130,88 @@ def prepare_streamable_mp4(in_path: str, tag: str):
 
 
 # =========================================================
-# 1. CLOUD APK FACTORY v5.0 (SSL + VPN + PROXY + BLACKSCREEN)
+# 1. CLOUD APK FACTORY v5.1 (AUTO-MERGE .APKS + LATEST APKTOOL + 4-IN-1 PATCH)
 # =========================================================
+
+def _download_latest_github_jar(repo: str, dest_path: str, name_hint: str = ".jar") -> str:
+    if os.path.exists(dest_path) and os.path.getsize(dest_path) > 100_000:
+        return dest_path
+    jar_url = ""
+    try:
+        with httpx.Client(follow_redirects=True, timeout=30.0) as hc:
+            r = hc.get(f"https://api.github.com/repos/{repo}/releases/latest", headers={"User-Agent": "SniperFactory"})
+            if r.status_code == 200:
+                for asset in r.json().get("assets") or []:
+                    u = asset.get("browser_download_url") or ""
+                    if u.lower().endswith(".jar") and name_hint.lower() in u.lower():
+                        jar_url = u
+                        break
+            if not jar_url:
+                rel = hc.get(f"https://github.com/{repo}/releases/latest", headers={"User-Agent": "Mozilla/5.0"})
+                tag = str(rel.url).rstrip("/").split("/")[-1]
+                exp = hc.get(f"https://github.com/{repo}/releases/expanded_assets/{tag}", headers={"User-Agent": "Mozilla/5.0"})
+                m = re.search(r'href="(/[^"]+\.jar)"', exp.text)
+                if m:
+                    jar_url = "https://github.com" + m.group(1)
+            if jar_url:
+                with hc.stream("GET", jar_url) as dl:
+                    dl.raise_for_status()
+                    with open(dest_path, "wb") as f:
+                        for chunk in dl.iter_bytes(65536):
+                            f.write(chunk)
+                if os.path.getsize(dest_path) > 100_000:
+                    return dest_path
+    except Exception as e:
+        print(f"[GhostBrain] Tool download note ({repo}): {e}")
+    return ""
+
+
+def _ensure_patch_tools():
+    if not shutil.which("apk-mitm") or not shutil.which("java"):
+        subprocess.run(
+            "apt-get -qq update && apt-get -qq install -y openjdk-17-jdk-headless nodejs npm && npm install -g apk-mitm --silent",
+            shell=True, check=True
+        )
+    apkeditor_jar = _download_latest_github_jar("REAndroid/APKEditor", os.path.join(TOOLS_DIR, "APKEditor.jar"), "apkeditor")
+    apktool_jar = _download_latest_github_jar("iBotPeaches/Apktool", os.path.join(TOOLS_DIR, "apktool.jar"), "apktool")
+    return apkeditor_jar, apktool_jar
+
+
+def _merge_split_apks_sync(apks_path: str, job_dir: str, apkeditor_jar: str) -> str:
+    """Split .apks zip ko 1 single installable .apk mein merge karta hai (Cloud AntiSplit)."""
+    splits_dir = os.path.join(job_dir, "splits_extracted")
+    os.makedirs(splits_dir, exist_ok=True)
+    with zipfile.ZipFile(apks_path, "r") as zf:
+        zf.extractall(splits_dir)
+
+    apk_files = []
+    for r, _, fs in os.walk(splits_dir):
+        for f in fs:
+            if f.lower().endswith(".apk"):
+                apk_files.append(os.path.join(r, f))
+
+    if not apk_files:
+        raise RuntimeError(".apks archive ke andar koi .apk file nahi mili.")
+
+    base_name = re.sub(r"\.(apks|xapk|apkm)$", "", os.path.basename(apks_path), flags=re.IGNORECASE)
+    merged_apk = os.path.join(job_dir, f"{base_name}.apk")
+
+    if len(apk_files) == 1:
+        shutil.copy2(apk_files[0], merged_apk)
+        return merged_apk
+
+    if not apkeditor_jar:
+        raise RuntimeError("APKEditor.jar download nahi hua (Split APK merge ke liye zaroori hai).")
+
+    res = subprocess.run(
+        ["java", "-Xmx3g", "-jar", apkeditor_jar, "m", "-i", splits_dir, "-o", merged_apk],
+        capture_output=True, text=True, timeout=240
+    )
+    if res.returncode != 0 or not os.path.exists(merged_apk) or os.path.getsize(merged_apk) < 100_000:
+        err_tail = (res.stderr or res.stdout or "")[-500:]
+        raise RuntimeError(f"APKEditor split-merge fail:\n{err_tail}")
+    return merged_apk
+
 
 def _apply_stealth_smali_patches(decode_dir: str) -> dict:
     """
@@ -185,47 +271,89 @@ def _apply_stealth_smali_patches(decode_dir: str) -> dict:
     return stats
 
 
-def run_apk_unpin_sync(in_path: str, job_dir: str):
-    if not shutil.which("apk-mitm"):
-        subprocess.run(
-            "apt-get -qq update && apt-get -qq install -y openjdk-17-jdk-headless nodejs npm && npm install -g apk-mitm --silent",
-            shell=True, check=True
-        )
+def _run_apk_mitm_with_pty(cmd: list, cwd: str, work_tmp: str):
+    """Real PTY ke saath apk-mitm --wait chalata hai taaki pause par 4-in-1 smali patch lag sake."""
+    env = os.environ.copy()
+    env["TMPDIR"] = work_tmp
+    master_fd, slave_fd = pty.openpty()
+    proc = subprocess.Popen(
+        cmd, cwd=cwd, env=env,
+        stdin=slave_fd, stdout=slave_fd, stderr=slave_fd,
+        close_fds=True
+    )
+    os.close(slave_fd)
 
     patch_stats = {"flag_secure": 0, "anti_vpn": 0, "anti_proxy": 0}
-    if in_path.lower().endswith(".apk"):
-        try:
-            proc = subprocess.Popen(
-                ["apk-mitm", "--wait", in_path],
-                cwd=job_dir,
-                stdin=subprocess.PIPE,
-                stdout=subprocess.PIPE,
-                stderr=subprocess.STDOUT,
-                text=True
-            )
-            tmp_dir = ""
-            for line in proc.stdout:
-                m = re.search(r"(/tmp/[^\s]+apk-mitm[^\s]*|/tmp/[a-zA-Z0-9_-]+)", line)
-                if m and os.path.isdir(m.group(1)):
-                    tmp_dir = m.group(1)
-                if "press enter" in line.lower() or "waiting for you" in line.lower():
-                    if tmp_dir:
-                        patch_stats = _apply_stealth_smali_patches(tmp_dir)
-                    proc.stdin.write("\n")
-                    proc.stdin.flush()
+    patched_once = False
+    logs = []
+    deadline = time.time() + 360
+
+    try:
+        while time.time() < deadline:
+            rlist, _, _ = select.select([master_fd], [], [], 1.0)
+            if rlist:
+                try:
+                    chunk = os.read(master_fd, 4096).decode("utf-8", errors="ignore")
+                except OSError:
                     break
-            proc.wait(timeout=360)
+                if not chunk:
+                    break
+                clean = ANSI_RE.sub("", chunk)
+                logs.append(clean)
+                joined_tail = "".join(logs[-12:]).lower()
+                if not patched_once and ("press any key" in joined_tail or "press enter" in joined_tail or "waiting for you" in joined_tail):
+                    patched_once = True
+                    patch_stats = _apply_stealth_smali_patches(work_tmp)
+                    time.sleep(0.5)
+                    os.write(master_fd, b"\n")
+            elif proc.poll() is not None:
+                break
+        proc.wait(timeout=30)
+    finally:
+        try:
+            os.close(master_fd)
         except Exception:
             pass
 
-    patched = glob.glob(os.path.join(job_dir, "*-patched.*"))
+    return proc.returncode, "".join(logs), patch_stats
+
+
+def run_apk_unpin_sync(in_path: str, job_dir: str):
+    apkeditor_jar, apktool_jar = _ensure_patch_tools()
+
+    # Step 1: Agar Split .apks hai to pehle 1 single installable .apk mein merge karo!
+    was_merged = False
+    target_apk = in_path
+    if in_path.lower().endswith((".apks", ".xapk", ".apkm")):
+        target_apk = _merge_split_apks_sync(in_path, job_dir, apkeditor_jar)
+        was_merged = True
+
+    work_tmp = os.path.join(job_dir, "mitm_tmp")
+    os.makedirs(work_tmp, exist_ok=True)
+
+    base_cmd = ["apk-mitm"]
+    if apktool_jar:
+        base_cmd += ["--apktool", apktool_jar]
+
+    # Step 2: Try with --wait + PTY (4-in-1 Stealth Smali Patch)
+    rc, log_out, patch_stats = _run_apk_mitm_with_pty(base_cmd + ["--wait", target_apk], job_dir, work_tmp)
+    patched = glob.glob(os.path.join(job_dir, "*-patched.apk"))
+
+    # Step 3: Agar --wait fail ho to direct apk-mitm (SSL Unpin only) try karo
     if not patched:
-        subprocess.run(["apk-mitm", in_path], cwd=job_dir, check=True)
-        patched = glob.glob(os.path.join(job_dir, "*-patched.*"))
+        shutil.rmtree(work_tmp, ignore_errors=True)
+        os.makedirs(work_tmp, exist_ok=True)
+        env = os.environ.copy()
+        env["TMPDIR"] = work_tmp
+        res = subprocess.run(base_cmd + [target_apk], cwd=job_dir, env=env, capture_output=True, text=True, timeout=360)
+        log_out = (res.stdout or "") + "\n" + (res.stderr or "")
+        patched = glob.glob(os.path.join(job_dir, "*-patched.apk"))
 
     if not patched:
-        raise RuntimeError("apk-mitm ke baad patched file nahi bani.")
-    return patched[0], patch_stats
+        clean_err = ANSI_RE.sub("", log_out).strip()[-700:]
+        raise RuntimeError(f"apk-mitm fail ho gaya:\n{clean_err}")
+
+    return patched[0], patch_stats, was_merged
 
 
 async def handle_unpin_part(bot: TelegramClient, msg):
@@ -245,12 +373,12 @@ async def handle_unpin_part(bot: TelegramClient, msg):
     buf["parts"][part_idx] = part_path
 
     if len(buf["parts"]) < total_parts:
-        await bot.send_message(CONTROL_CHANNEL_ID, f"Cloud Factory v5: Part {len(buf['parts'])}/{total_parts} received ({fname})...")
+        await bot.send_message(CONTROL_CHANNEL_ID, f"Cloud Factory v5.1: Part {len(buf['parts'])}/{total_parts} received ({fname})...")
         return True
 
     await bot.send_message(
         CONTROL_CHANNEL_ID,
-        f"Cloud Factory v5: Saare parts mil gaye! 4-in-1 Patch (SSL + Anti-VPN + Anti-Proxy + Anti-Blackscreen) chal raha hai ({fname})..."
+        f"Cloud Factory v5.1: Saare parts mil gaye! Split-Merge + 4-in-1 Patch (SSL + Anti-VPN + Anti-Proxy + Anti-Blackscreen) chal raha hai ({fname})..."
     )
     joined_path = os.path.join(job_dir, fname)
     with open(joined_path, "wb") as out_f:
@@ -259,21 +387,23 @@ async def handle_unpin_part(bot: TelegramClient, msg):
                 shutil.copyfileobj(pf, out_f)
 
     try:
-        patched_file, st = await asyncio.to_thread(run_apk_unpin_sync, joined_path, job_dir)
+        patched_file, st, was_merged = await asyncio.to_thread(run_apk_unpin_sync, joined_path, job_dir)
         ul = await bot.upload_file(patched_file, part_size_kb=512)
+        merge_note = "Merged Split -> Single APK: YES\n" if was_merged else ""
         await bot.send_file(
             CONTROL_CHANNEL_ID,
             ul,
             caption=(
-                f"READY TO INSTALL (v5.0 Stealth Patched)!\n"
+                f"READY TO INSTALL (1-Tap Single APK)!\n"
                 f"File: `{os.path.basename(patched_file)}`\n"
+                f"{merge_note}"
                 f"SSL Pinning: REMOVED\n"
                 f"FLAG_SECURE: {st['flag_secure']} | Anti-VPN: {st['anti_vpn']} | Anti-Proxy: {st['anti_proxy']}\n"
-                f"(Purani original app uninstall karke ye install karein)"
+                f"(Purani original app uninstall karke seedha is APK ko tap karke install karein)"
             )
         )
     except Exception as e:
-        await bot.send_message(CONTROL_CHANNEL_ID, f"Cloud APK Factory Error: `{str(e)[:220]}`")
+        await bot.send_message(CONTROL_CHANNEL_ID, f"Cloud APK Factory Error:\n`{str(e)[:900]}`")
     finally:
         state["unpin_buffers"].pop(job_id, None)
         shutil.rmtree(job_dir, ignore_errors=True)
@@ -617,7 +747,7 @@ async def process_job(bot: TelegramClient, job: dict):
 
     await bot.send_message(
         CONTROL_CHANNEL_ID,
-        f"Job v5 Started -> `{target_id}`\nVideos: {len(videos)} | PDFs: {len(pdfs)} | AES Keys: {len(aes_keys)}"
+        f"Job v5.1 Started -> `{target_id}`\nVideos: {len(videos)} | PDFs: {len(pdfs)} | AES Keys: {len(aes_keys)}"
     )
 
     for idx, v in enumerate(videos, start=1):
@@ -729,7 +859,7 @@ async def process_job(bot: TelegramClient, job: dict):
     state["current"] = "All jobs completed!"
     await bot.send_message(
         CONTROL_CHANNEL_ID,
-        f"Job v5 Done! Uploaded: {state['uploaded']} | Skipped: {state['skipped']} | Failed: {state['failed']}"
+        f"Job v5.1 Done! Uploaded: {state['uploaded']} | Skipped: {state['skipped']} | Failed: {state['failed']}"
     )
 
 
@@ -757,7 +887,7 @@ async def main():
         txt = (ev.raw_text or "").strip()
         if txt == "/status":
             await ev.reply(
-                f"Ghost Brain v5.0 | Status: `{state['status']}` | Paused: `{state['paused']}`\n"
+                f"Ghost Brain v5.1 | Status: `{state['status']}` | Paused: `{state['paused']}`\n"
                 f"cryptg Fast Upload: `{cryptg_ok}`\n"
                 f"Current: {state['current']}\n"
                 f"Uploaded: {state['uploaded']} | Skipped: {state['skipped']} | Failed: {state['failed']}\n"
@@ -792,9 +922,9 @@ async def main():
     asyncio.create_task(worker_loop(bot))
     await bot.send_message(
         CONTROL_CHANNEL_ID,
-        f"Ghost Brain v5.0 Online! (cryptg={cryptg_ok} | 4-in-1 Cloud APK Factory + AES Vault + Server Assault READY)\nCommands: /status /skip /pause /resume"
+        f"Ghost Brain v5.1 Online! (cryptg={cryptg_ok} | Split-Merge + Latest Apktool + 4-in-1 Factory READY)\nCommands: /status /skip /pause /resume"
     )
-    print("[GhostBrain v5.0] Listening on Telegram Control Channel...")
+    print("[GhostBrain v5.1] Listening on Telegram Control Channel...")
     await bot.run_until_disconnected()
 
 
